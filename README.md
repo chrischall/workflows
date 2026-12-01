@@ -93,6 +93,14 @@ with `defer-failure: true` (fail mode then hands `msg` to the `ci` job instead o
 failing the gate job). `scripts/gate.test.sh` pins that wiring and runs the
 action's matrix both ways.
 
+**Release PRs skip the coverage pass.** On a release-please PR (head branch
+`release-please--…`) `reusable-mcp-ci.yml` runs `release-test-command` (default
+`npm test`) instead of the repo's `test-command`: such a PR only bumps the
+version and the changelog, and every change in it was tested, with coverage
+where the repo runs it, when it merged. Every other PR runs `test-command`
+(`fleet.json`'s `test_command`) as before; a repo that needs more on a release
+PR passes its own `release-test-command`.
+
 **Confirm-gate lint.** After build and tests, `reusable-mcp-ci.yml` starts
 every MCP server the repo builds over stdio and runs mcp-utils'
 `scripts/audit-annotations.mjs` against its `tools/list`. A server is the bin of

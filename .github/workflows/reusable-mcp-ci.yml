@@ -99,6 +99,16 @@ on:
         type: string
         required: false
         default: npm test
+      release-test-command:
+        description: >-
+          What a release-please PR (head branch `release-please--…`) runs
+          instead of `test-command`. Such a PR only bumps the version and the
+          changelog, and every change in it was tested (with coverage, where
+          the repo runs it) when it merged, so the coverage pass is skipped
+          there. Empty: `test-command` as for any PR.
+        type: string
+        required: false
+        default: npm test
       gate-mode:
         description: >-
           fail (legacy: red `ci / ci` check blocks un-armed PRs) or status
@@ -218,8 +228,10 @@ jobs:
       - if: needs.gate.outputs.run == 'true'
         run: ${{ inputs.build-command }}
 
+      # A release-please PR runs `release-test-command` (default `npm test`: no
+      # coverage pass); every other PR runs `test-command`.
       - if: needs.gate.outputs.run == 'true'
-        run: ${{ inputs.test-command }}
+        run: ${{ startsWith(github.head_ref, 'release-please--') && inputs.release-test-command || inputs.test-command }}
 
       # Confirm-gate lint (fleet-audit#945). A hand-rolled `confirm:
       # z.boolean()` is the deprecated gate a model can satisfy on its first
