@@ -57,9 +57,10 @@ ruby -ryaml -e '
   File.write(ARGV[8], ungated.map { |s, _| s["name"].to_s }.join("\n"))
   File.write(ARGV[9], gi.to_s)
   File.write(ARGV[10], steps.map { |s| s["run"].to_s }.join("\n"))
+  File.write(ARGV[11], run["with"].fetch("allow_fork_prs", "<unset>").to_s)
 ' "$WF" "$TMP/args.txt" "$TMP/env.txt" "$TMP/steps.txt" "$TMP/neutralize.sh" \
     "$TMP/gate.sh" "$TMP/perms.txt" "$TMP/persist.txt" "$TMP/ungated.txt" \
-    "$TMP/gate_index.txt" "$TMP/runs.txt" \
+    "$TMP/gate_index.txt" "$TMP/runs.txt" "$TMP/forks.txt" \
   || { echo "FAIL: could not extract the claude job from $WF"; exit 1; }
 
 echo "── token scope ──"
@@ -208,6 +209,19 @@ if [ -s "$TMP/gate.sh" ]; then
   gate issue_comment "" COMMENT_BODY='mail someone@claude.ai' IS_PR_COMMENT=true PR_NUMBER=7
   [ ! -e "$TMP/gh.calls" ] && ok "no mention: no PR lookup" || bad "no mention: no PR lookup" "$(cat "$TMP/gh.calls")"
 fi
+
+echo "── fork PRs reach the model ──"
+# This job is the only ad-hoc review a fork PR gets. claude-code-action
+# v1.0.289 began skipping fork PRs unless allow_fork_prs is "true", and the
+# skip SUCCEEDS with no output — so since #394 "@claude" on a fork PR did
+# nothing, silently. Safe to opt in because a fork already loses every write
+# and push tool above (the action's docs warn that tag mode otherwise pushes
+# the fork's commits to a pr-N branch), and the action itself refuses a
+# commenter without write access.
+got_forks="$(cat "$TMP/forks.txt")"
+[ "$got_forks" = "true" ] \
+  && ok "action runs on fork PRs (allow_fork_prs: \"true\")" \
+  || bad "action runs on fork PRs (allow_fork_prs: \"true\")" "allow_fork_prs: $got_forks"
 
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"

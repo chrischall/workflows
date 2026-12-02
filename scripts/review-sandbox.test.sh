@@ -55,8 +55,10 @@ ruby -ryaml -e '
   File.write(ARGV[6], anc["run"])
   File.write(ARGV[7], "#{review["timeout-minutes"]}\n#{job["timeout-minutes"]}\n")
   File.write(ARGV[8], review["with"]["track_progress"].to_s)
+  File.write(ARGV[9], review["with"].fetch("allow_fork_prs", "<unset>").to_s)
 ' "$WF" "$TMP/args.txt" "$TMP/prompt.txt" "$TMP/env.txt" "$TMP/steps.txt" \
     "$TMP/neutralize.sh" "$TMP/ancestry.sh" "$TMP/timeouts.txt" "$TMP/track.txt" \
+    "$TMP/forks.txt" \
   || { echo "FAIL: could not extract the review job from $WF"; exit 1; }
 
 # The --allowedTools / --disallowedTools values, one rule per line.
@@ -223,6 +225,19 @@ if [ -z "$job_to" ] || { [ -n "$step_to" ] && [ "$job_to" -ge $((step_to + 10)) 
 else
   bad "no job timeout cuts off the post-review steps" "job=$job_to step=${step_to:-none}"
 fi
+
+# Forks reach the review only through a maintainer's /auto-review comment
+# (issue_comment). claude-code-action v1.0.289 began skipping fork PRs unless
+# allow_fork_prs is "true" — and skipping SUCCEEDS with no output, so every
+# fork review since #394 posted "no verdict" (maxpreps-mcp#122). The opt-in is
+# scoped to issue_comment, the one trigger with the human gate in front of it;
+# the job `if:` already keeps forks off every other path, and this keeps the
+# action's own refusal in place should that ever change.
+want_forks="\${{ github.event_name == 'issue_comment' && 'true' || 'false' }}"
+got_forks="$(cat "$TMP/forks.txt")"
+[ "$got_forks" = "$want_forks" ] \
+  && ok "review step allows fork PRs on issue_comment only" \
+  || bad "review step allows fork PRs on issue_comment only" "allow_fork_prs: $got_forks"
 
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"

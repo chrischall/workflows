@@ -1054,6 +1054,14 @@ jobs:
           # #257 had three top-level comments for one review). The review now
           # renders inside the verdict comment, so a PR gets exactly one.
           track_progress: false
+          # Forks reach this step only via a maintainer's /auto-review comment
+          # (issue_comment) — the job `if:` keeps them off every other trigger.
+          # Since v1.0.289 the action skips fork PRs unless this is "true", and
+          # the skip SUCCEEDS with no output, so every fork review posted "no
+          # verdict" (maxpreps-mcp#122). Scoped to issue_comment so the action's
+          # own refusal still stands should the job `if:` ever loosen. Review is
+          # agent mode with no write or push tool, so nothing is pushed to pr-N.
+          allow_fork_prs: ${{ github.event_name == 'issue_comment' && 'true' || 'false' }}
           # What the model may run (fleet-audit#282). It reads untrusted text,
           # so every rule here has to hold up under injected instructions.
           # Probed against the pinned Claude Code before this shipped — its own
