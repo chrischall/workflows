@@ -1,0 +1,261 @@
+name: Stuck-arm sweep
+
+# A same-repo PR arms on exactly one event: `labeled` with `ready-to-merge`.
+# That one event starts both halves of the merge: `arm-on-ready-label` in
+# reusable-auto-merge.yml turns auto-merge on, and the CI arm-gate builds the
+# PR and flips `ci-gated`. If GitHub drops the event, neither half runs. The PR
+# then sits labelled, `ci-gated: pending`, with auto-merge off, and nothing in
+# the pipeline ever looks at it again (issue #400).
+#
+# This is not hypothetical. In the 2026-12-02 Actions outage
+# microsoft-teams-mcp#151, office-outlook-mcp#145 and hellofresh-mcp#21/#22 all
+# got the label from the pipeline and no run at all. Close-and-reopen gets CI
+# going but does not arm an ordinary PR (`arm-on-ready-label` re-arms on
+# `reopened` only for release-please branches). `gh pr merge --auto` is refused
+# on a PR that is already green. What worked every time was taking the label
+# off and putting it back.
+#
+# So this sweep does that, hourly and fleet-wide, but only for a PR that shows
+# every sign of a lost event and no sign of a decision:
+#
+#  - same-repo, open, not a draft, carrying `ready-to-merge`, and either
+#    auto-merge OFF (the arm run was lost) or auto-merge on with `ci-gated`
+#    still pending (the CI run was lost: the label fires both, separately);
+#  - the label went on at least MIN_AGE_SECONDS ago, so a run that is merely
+#    queued is not raced;
+#  - no auto-merge disable or force-push after the label. Either means a
+#    person (or the de-arm) decided something, or the head moved;
+#  - the head commit is not newer than the label, because the label vouches
+#    for the commit it was put on, not for a later push;
+#  - `ci-gated` on the head is not failure/error, because CI that ran and went
+#    red was not a lost event;
+#  - the label came from the release identity or from someone with
+#    write/admin. That is the same gate `arm-on-ready-label` applies, so a
+#    re-label by the PAT never launders a triage user's label into an arm;
+#  - this sweep has not already re-labelled this head commit. It does that once
+#    per commit, marked by a comment; if the PR is still stuck after that, it
+#    needs a person, and the run summary says so.
+#
+# Re-adding the label replays the ordinary path: the arm step's own gates, its
+# direct-merge fallback for an already-green PR, and the CI arm-gate. The
+# review stub skips a `ready-to-merge` labeled event, so no re-review starts.
+#
+# Fork PRs are only reported, never touched. A fork arms through a
+# maintainer's `/auto-review` comment, which is the trust gate. A fork whose
+# head carries `auto-review/armed: success` while CI never reported is listed in
+# the summary, so the maintainer knows to comment again.
+#
+# This is a schedule here rather than a change to the consumer stubs, for the
+# same reason as followup-orphan-sweep.yml: it covers every repo in fleet.json
+# the moment it merges, with no rollout.
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report what would be re-armed, without touching any PR
+        type: boolean
+        default: false
+
+# Find-or-create by marker, so two overlapping runs could both re-label one PR.
+# Queue instead; the sweep is cheap.
+concurrency:
+  group: stuck-arm-sweep
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Sweep every fleet repo for armed PRs whose arming never ran
+        env:
+          # Per-repo PATs, as in followup-orphan-sweep.yml: GITHUB_TOKEN cannot
+          # read or label another repo's PRs. The PAT is also the release
+          # identity, so a label it adds passes `arm-on-ready-label`'s gate.
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
+          NULLNET_RELEASE_PAT: ${{ secrets.NULLNET_RELEASE_PAT }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+          MIN_AGE_SECONDS: '1800'
+        run: |
+          rearmed=0; held=0; forks=0; scanned=0; lost=0; skipped=(); unchecked=()
+          : > /tmp/stuck.md
+          now=$(date -u +%s)
+          min_age="${MIN_AGE_SECONDS:-1800}"
+          note() { echo "- $1" >> /tmp/stuck.md; echo "$1"; }
+          epoch() { date -u -d "$1" +%s 2>/dev/null || true; }
+          declare -A releaser_of=()
+
+          for repo in $(jq -r '.repos[].repo' fleet.json); do
+            secret_name=$(jq -r --arg r "$repo" \
+              '(.repos[] | select(.repo == $r) | .pat_secret) // .defaults.pat_secret' fleet.json)
+            token="${!secret_name:-}"
+            if [ -z "$token" ]; then
+              # fleet-drift.yml already fails red on this credential gap.
+              skipped+=("$repo")
+              echo "::warning::skipping $repo — its pat_secret (${secret_name}) is not configured as a secret on ${GITHUB_REPOSITORY}"
+              continue
+            fi
+            export GH_TOKEN="$token"
+            if [ -z "${releaser_of[$secret_name]+set}" ]; then
+              releaser_of[$secret_name]=$(gh api user --jq .login 2>/dev/null || true)
+            fi
+            releaser="${releaser_of[$secret_name]}"
+
+            # The issues endpoint filters by label server-side; `pull_request`
+            # tells a PR from an issue.
+            prs=$(gh api "repos/$repo/issues?state=open&labels=ready-to-merge&per_page=100" --paginate \
+                    --jq '.[] | select(.pull_request != null) | .number' 2>/dev/null) || {
+              unchecked+=("$repo")
+              echo "::warning::could not list ready-to-merge PRs in $repo"
+              continue
+            }
+            [ -n "$prs" ] || continue
+
+            for pr in $prs; do
+              scanned=$((scanned+1))
+              ref="$repo#$pr"
+              p=$(gh api "repos/$repo/pulls/$pr" 2>/dev/null) || { echo "::warning::could not read $ref"; continue; }
+              pf() { jq -r "$1" <<<"$p" 2>/dev/null || true; }
+              [ "$(pf .state)" = open ] || continue
+              [ "$(pf .draft)" = false ] || continue
+              armed=$(pf '.auto_merge != null')
+              sha=$(pf '.head.sha // empty')
+              [ -n "$sha" ] || continue
+
+              st=$(gh api "repos/$repo/commits/$sha/status" 2>/dev/null) || { echo "::warning::could not read statuses for $ref"; continue; }
+              ctx() { jq -r --arg c "$1" "[.statuses[]? | select(.context == \$c)] | first | .$2 // \"\"" <<<"$st" 2>/dev/null || true; }
+              gated=$(ctx ci-gated state)
+
+              if [ "$(pf .head.repo.full_name)" != "$repo" ]; then
+                armed_at=$(ctx auto-review/armed updated_at)
+                armed_s=$(epoch "$armed_at")
+                if [ "$(ctx auto-review/armed state)" = success ] && [ -n "$armed_s" ] \
+                   && [ $((now - armed_s)) -ge "$min_age" ]; then
+                  case "$gated" in
+                    success|failure|error) ;;
+                    *) forks=$((forks+1))
+                       note "\`$ref\` (fork): auto-review armed ${sha:0:7} at $armed_at, but CI never reported. A maintainer can comment \`/auto-review\` to arm it again." ;;
+                  esac
+                fi
+                continue
+              fi
+
+              # CI ran and went red: the label event was not lost.
+              case "$gated" in failure|error) continue ;; esac
+              # The label fires two runs, the arm and CI, and either can be
+              # lost on its own. With auto-merge on, only a CI that never
+              # reported (ci-gated still pending) is stuck; a repo with no
+              # ci-gated (fail-mode gate) or a green one has nothing missing.
+              if [ "$armed" = true ] && [ "$gated" != pending ]; then continue; fi
+
+              raw=$(gh api "repos/$repo/issues/$pr/events?per_page=100" --paginate 2>/dev/null) || { echo "::warning::could not read events for $ref"; continue; }
+              events=$(jq -s 'add // []' <<<"$raw" 2>/dev/null) || { echo "::warning::unreadable events for $ref"; continue; }
+              label_at=$(jq -r '[.[] | select(.event == "labeled" and .label.name == "ready-to-merge")] | last | .created_at // ""' <<<"$events")
+              labeler=$(jq -r '[.[] | select(.event == "labeled" and .label.name == "ready-to-merge")] | last | .actor.login // ""' <<<"$events")
+              label_s=$(epoch "$label_at")
+              [ -n "$label_s" ] || continue
+              [ $((now - label_s)) -ge "$min_age" ] || continue
+
+              # Auto-merge turned off after the label (by a person, or the
+              # de-arm), or the head rewritten: a decision, not a lost event.
+              # GitHub names the disable `auto_merge_disabled`; the enable is
+              # per method (`auto_squash_enabled`, …), so match the family.
+              after=$(jq -r --arg t "$label_at" '[.[] | select(.created_at > $t)
+                        | select((.event | test("^auto_[a-z]+_disabled$")) or .event == "head_ref_force_pushed")]
+                        | length' <<<"$events")
+              [ "$after" = 0 ] || continue
+
+              committed=$(gh api "repos/$repo/commits/$sha" --jq '.commit.committer.date' 2>/dev/null || true)
+              committed_s=$(epoch "$committed")
+              if [ -z "$committed_s" ] || [ "$committed_s" -gt "$label_s" ]; then
+                held=$((held+1))
+                note "\`$ref\`: head ${sha:0:7} is newer than the \`ready-to-merge\` label ($label_at), so the label does not cover it. Not re-arming."
+                continue
+              fi
+
+              if [ -z "$labeler" ]; then continue; fi
+              if [ "$labeler" != "$releaser" ]; then
+                perm=$(gh api "repos/$repo/collaborators/$labeler/permission" --jq .permission 2>/dev/null || true)
+                case "$perm" in
+                  admin|write) ;;
+                  *) held=$((held+1))
+                     note "\`$ref\`: \`ready-to-merge\` was added by \`$labeler\` (permission '${perm:-unreadable}'), who cannot merge it. Not re-arming."
+                     continue ;;
+                esac
+              fi
+
+              MARK="<!-- stuck-arm-sweep:${sha} -->"
+              if ! marks=$(gh api "repos/$repo/issues/$pr/comments?per_page=100" --paginate \
+                     --jq ".[] | select(.body != null and (.body | contains(\"$MARK\"))) | .id" 2>/dev/null); then
+                # Unreadable reads as "already done": a re-label loop is worse
+                # than one missed hour.
+                marks=unreadable
+              fi
+              if [ -n "$marks" ]; then
+                held=$((held+1))
+                note "\`$ref\`: still un-armed after this sweep re-added \`ready-to-merge\` for ${sha:0:7}. Needs a person."
+                continue
+              fi
+
+              if [ "$DRY_RUN" = true ]; then
+                rearmed=$((rearmed+1))
+                note "\`$ref\`: would re-arm ${sha:0:7} (labelled by \`$labeler\` at $label_at; ci-gated '${gated:-none}')."
+                continue
+              fi
+
+              # Body via a file: a literal in this block would carry the step's
+              # indentation into the comment and render as a code block.
+              {
+                echo "$MARK"
+                echo ""
+                echo "♻️ **Re-arming: the \`ready-to-merge\` label never started a run.**"
+                echo ""
+                if [ "$armed" = true ]; then
+                  echo "\`$labeler\` added \`ready-to-merge\` at $label_at. Auto-merge is on, but CI never reported for ${sha:0:7} (ci-gated: '${gated:-none}'). GitHub sometimes drops events (chrischall/workflows#400)."
+                else
+                  echo "\`$labeler\` added \`ready-to-merge\` at $label_at. Auto-merge is still off, and CI has not reported for ${sha:0:7} (ci-gated: '${gated:-none}'). GitHub sometimes drops events (chrischall/workflows#400)."
+                fi
+                echo ""
+                echo "This sweep took the label off and put it back, which runs the normal arming checks again. It does this once per commit. If this PR is still not armed in an hour, it needs a person."
+              } > /tmp/stuck-comment.md
+              if ! gh pr comment "$pr" --repo "$repo" --body-file /tmp/stuck-comment.md >/dev/null 2>&1; then
+                # No marker means no re-label: the marker is what bounds this
+                # to once per commit.
+                echo "::warning::could not comment on $ref — not re-arming it this run"
+                continue
+              fi
+              if ! gh pr edit "$pr" --repo "$repo" --remove-label ready-to-merge >/dev/null 2>&1; then
+                echo "::warning::could not remove ready-to-merge from $ref — not re-arming it this run"
+                continue
+              fi
+              if ! gh pr edit "$pr" --repo "$repo" --add-label ready-to-merge >/dev/null 2>&1; then
+                lost=$((lost+1))
+                echo "::error::removed ready-to-merge from $ref but could not add it back. Re-add it by hand."
+                note "\`$ref\`: **label removed and NOT restored**. Re-add \`ready-to-merge\` by hand."
+                continue
+              fi
+              rearmed=$((rearmed+1))
+              note "\`$ref\`: re-armed ${sha:0:7} (labelled by \`$labeler\` at $label_at)."
+            done
+          done
+
+          {
+            if [ "$DRY_RUN" = true ]; then echo "## Stuck-arm sweep (dry run)"; else echo "## Stuck-arm sweep"; fi
+            echo "ready-to-merge PRs checked: ${scanned} · re-armed: ${rearmed} · held for a person: ${held} · forks to re-arm by hand: ${forks} · repos skipped (no PAT): ${#skipped[@]} · repos unreadable: ${#unchecked[@]}"
+            if [ -s /tmp/stuck.md ]; then
+              echo ""
+              cat /tmp/stuck.md
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Checked ${scanned} PR(s); re-armed ${rearmed}; held ${held}; forks ${forks}."
+          # A label taken off and not put back is the one outcome worse than
+          # before this ran, so it turns the run red.
+          [ "$lost" -eq 0 ]
