@@ -258,6 +258,13 @@ jobs:
           # `claude setup-token`). Counts against the Max subscription's
           # quota instead of pay-per-token API billing.
           claude_code_oauth_token: ${{ secrets.claude_code_oauth_token }}
+          # This is the only ad-hoc review a fork PR gets. Since v1.0.289 the
+          # action skips fork PRs unless this is "true" — silently, the step
+          # succeeds — so "@claude" on a fork did nothing. Safe to opt in: a
+          # fork loses every write and push tool below (which is what stops the
+          # action pushing the fork's commits to a pr-N branch), and the action
+          # refuses a commenter without write access before checking anything out.
+          allow_fork_prs: "true"
           # Pinned rather than inherited: the action's default moves on its own
           # schedule, and an ad-hoc "@claude review this" is the ONLY review a
           # fork PR gets — it should not silently run on a different model than
