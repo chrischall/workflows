@@ -213,6 +213,13 @@ if printf '%s' "$contract_line" | grep -qF '🟡 Nit' \
   && printf '%s' "$contract_line" | grep -qF '`BREAKING CHANGE`'; then
   ok "contract changes are a Nit unless the title or footer marks them breaking"
 else bad "contract changes are a Nit unless the title or footer marks them breaking" "${contract_line:-<missing>}"; fi
+# boardgamearena-mcp #44 drew a "flag as breaking" nit for ADDED fields and for a
+# value fixed to mean what the field already said (a table that had not started
+# reported as ended). Neither breaks a caller; the rule has to say so.
+if printf '%s' "$contract_line" | grep -qiF 'added field' \
+  && printf '%s' "$contract_line" | grep -qiF 'already documented'; then
+  ok "contract item exempts added fields and corrections to the documented meaning"
+else bad "contract item exempts added fields and corrections to the documented meaning" "${contract_line:-<missing>}"; fi
 
 step_to="$(sed -n 1p "$TMP/timeouts.txt")"; job_to="$(sed -n 2p "$TMP/timeouts.txt")"
 if [ -n "$step_to" ] && [ "$step_to" -ge 10 ] && [ "$step_to" -le 60 ]; then
