@@ -1104,7 +1104,7 @@ jobs:
                - Adherence to documented conventions
                - Test coverage of new code paths
                - Security or data-integrity concerns
-               - Changes to the tool/API contract: a renamed or removed output field, a changed enum or status value, or an input parameter renamed, removed or newly required. Callers live outside this repo, so a rename that is consistent inside it can still break them; the diff itself is the evidence, so no outside caller has to be found. Unless the PR title carries `!` or the body a `BREAKING CHANGE` footer, raise it as a 🟡 Nit naming the old and new value — never 🔴, since the owner may ship it as-is.
+               - Changes to the tool/API contract: a renamed or removed output field, a changed enum or status value, or an input parameter renamed, removed or newly required. Callers live outside this repo, so a rename that is consistent inside it can still break them; the diff itself is the evidence, so no outside caller has to be found. Unless the PR title carries `!` or the body a `BREAKING CHANGE` footer, raise it as a 🟡 Nit naming the old and new value — never 🔴, since the owner may ship it as-is. Not a contract change: an added field, parameter or enum value that existing callers can ignore; or a value corrected to mean what its field already documented (a bug fix, e.g. a table that had not started no longer reported as ended) — mention neither.
 
             REPO-SPECIFIC NOTES:
             ${{ inputs.conventions_hint }}
