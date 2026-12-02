@@ -222,6 +222,21 @@ review is triggered by adding `release-ready` (not on open): `release-ready`
 starts the review, the review's `pass`/`warn` adds `ready-to-merge`, and only
 then does deferred CI run — so CI never runs ahead of a successful review.
 
+**A lost label event.** A same-repo PR arms on one event, `labeled` with
+`ready-to-merge`, and that one event starts both the auto-merge arm and the
+deferred CI. When GitHub drops it, as it did in the 2026-12-02 Actions outage
+(#400), the PR sits labelled, `ci-gated: pending`, with auto-merge off.
+Close-and-reopen starts CI but does not arm an ordinary PR, and `gh pr merge
+--auto` is refused once the PR is green. `stuck-arm-sweep.yml` handles it: once
+an hour it re-labels such a PR (label at least 30 minutes old, head not newer
+than the label, no auto-merge disable or force-push since, CI not red, label
+from the release identity or a writer). That covers either run going missing:
+auto-merge off, or auto-merge on with `ci-gated` still pending. It does this at most once per head
+commit and leaves a comment each time. A PR still stuck after that is listed
+in the run summary for a person. Forks are only listed, because a fork
+re-arms through `/auto-review`. To recover by hand, take the label off and put
+it back.
+
 A verdict is bound to the commit it reviewed, which is why
 `rereview_on_push` exists. Once a PR is armed, a force-push replaces the code
 but not the standing verdict or the arming label, so the PR can merge on a

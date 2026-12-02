@@ -261,6 +261,13 @@ jobs:
         # notices.
         run: bash scripts/update-ruleset.test.sh
 
+      - name: stuck-arm sweep unit tests
+        # The sweep removes and re-adds the arming label, so it fails in both
+        # directions: too timid leaves a PR whose label event GitHub dropped
+        # un-armed forever (#400), too eager arms a commit nobody vouched for.
+        # These extract the shipped step, stub gh, and pin every guard.
+        run: bash scripts/stuck-arm.test.sh
+
       - name: label contract unit tests
         # Both halves of the label story fail QUIETLY. A missing pipeline label
         # does not error — the workflow that wanted it just does not find it.
