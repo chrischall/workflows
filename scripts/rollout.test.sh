@@ -79,6 +79,10 @@ jq '{defaults: .defaults,
              {repo: "FAKE/y", ci_dispatch: "true", package_name: "fake-y"},
              {repo: "FAKE/s", sanitize_release_message: "true", ci: "none",
               release: "none", package_name: "fake-s"},
+             {repo: "FAKE/t", auto_merge_event: "pull_request_target",
+              ci: "none", release: "none", package_name: "fake-t"},
+             {repo: "FAKE/badevent", auto_merge_event: "push", ci: "none",
+              release: "none", package_name: "fake-badevent"},
              {repo: "FAKE/z", ci: "none", package_name: "fake-z"},
              {repo: "FAKE/g", dependabot: "gradle", ci: "none", release: "none",
               package_name: "fake-g"},
@@ -426,6 +430,27 @@ else bad "S: opted in" "with:/secrets: not both present:$(printf '\n')$(cat "$S_
 if grep -qE '^      sanitize_release_message:[[:space:]]*$' "$S_ON_FILE" "$S_OFF_FILE"; then
   bad "S" "a bare 'sanitize_release_message:' rendered — that passes an explicit null"
 else ok "S: neither render leaves a bare key passing null"; fi
+
+# --- AM: auto_merge_event picks the stub's trigger -------------------------
+# GitHub blocks `pull_request_target` on public repos by default from
+# 2026-12-02: every auto-merge run there became a `startup_failure` and no PR
+# armed. Public repos (the default) render `pull_request`; a private repo opts
+# into `pull_request_target`. Anything else must refuse to render rather than
+# ship a stub that never runs.
+E_FILE="$S_OFF/.github/workflows/auto-merge.yml"
+if grep -q '^  pull_request:$' "$E_FILE" && ! grep -q 'pull_request_target:' "$E_FILE"; then
+  ok "AM: the default renders pull_request"
+else bad "AM: default" "expected an 'on: pull_request:' trigger:$(printf '\n')$(cat "$E_FILE")"; fi
+if grep -q '__AUTO_MERGE_EVENT__' "$E_FILE"; then
+  bad "AM: default" "the placeholder survived the render"
+else ok "AM: no placeholder left behind"; fi
+E_T="$TMP/e-t"; bash "$ROLLOUT" FAKE/t --render "$E_T" >/dev/null
+if grep -q '^  pull_request_target:$' "$E_T/.github/workflows/auto-merge.yml"; then
+  ok "AM: auto_merge_event=pull_request_target renders it"
+else bad "AM: opted in" "expected pull_request_target:$(printf '\n')$(cat "$E_T/.github/workflows/auto-merge.yml")"; fi
+if bash "$ROLLOUT" FAKE/badevent --render "$TMP/e-bad" >/dev/null 2>&1; then
+  bad "AM: invalid" "auto_merge_event=push rendered instead of refusing"
+else ok "AM: an unknown auto_merge_event refuses to render"; fi
 
 # --- G: ci_dispatch renders the manual trigger, and only when opted in -----
 G="$TMP/g-off"; bash "$ROLLOUT" FAKE/x --render "$G" >/dev/null

@@ -1,7 +1,9 @@
 name: Reusable auto-merge
 
-# Source-aware auto-merge. Call from a stub on `pull_request_target`
-# (types: [opened, reopened, ready_for_review, synchronize, labeled]).
+# Source-aware auto-merge. Call from a stub on `pull_request` (public repos)
+# or `pull_request_target` (private repos), types: [opened, reopened,
+# ready_for_review, synchronize, labeled]. The stub's event is a per-repo
+# fleet.json key, `auto_merge_event`; see below for why it differs.
 #
 #  - dependabot[bot] PRs: arm `--auto --squash` as soon as non-draft.
 #  - Same-repo PRs with `ready-to-merge`: arm on the labeled event. The label
@@ -23,11 +25,22 @@ name: Reusable auto-merge
 # `--admin` — only if it is open, not a draft, still armed, and
 # CLEAN/UNSTABLE/HAS_HOOKS. Tested by scripts/auto-merge-arm.test.sh.
 #
-# pull_request_target (in the stub) because dependabot's pull_request token
-# is restricted. Safe: PR code is never checked out or executed here.
+# Which event. GitHub blocks `pull_request_target` on public repositories by
+# default from 2026-12-02 (runs end in `startup_failure`, "GitHub restricts
+# `pull_request_target` on public repositories by default"), so public repos
+# call this on `pull_request`. Nothing here depends on which: it reads only the
+# event payload and calls the API, and PR code is never checked out or
+# executed. Private repos stay on `pull_request_target`, where the restriction
+# does not apply and dependabot runs still see the repo's Actions secrets.
 #
 # The PAT (not GITHUB_TOKEN) arms the merge so the eventual push to main
-# fires `push` workflows (release-please).
+# fires `push` workflows (release-please). One exception: a dependabot-
+# triggered `pull_request` run sees only DEPENDABOT secrets, so where the repo
+# has no `RELEASE_PAT` Dependabot secret, `arm-dependabot` arms with
+# GITHUB_TOKEN instead and says so in a notice. Its merge then fires no `push`
+# workflow; release-please picks the bump up on the next push to main. Adding
+# the PAT as a Dependabot secret under the same name restores the PAT path
+# with no change here.
 
 on:
   workflow_call:
@@ -47,7 +60,10 @@ on:
     secrets:
       release_pat:
         description: PAT that arms `gh pr merge --auto`
-        required: true
+        # Not required: on `pull_request` a dependabot run passes it empty (it
+        # sees only Dependabot secrets), and arm-dependabot then falls back to
+        # GITHUB_TOKEN. Every stub still passes it.
+        required: false
 
 jobs:
   arm-dependabot:
@@ -130,7 +146,7 @@ jobs:
         # so the worst case is the behaviour this input did not exist to change.
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.release_pat }}
+          GH_TOKEN: ${{ secrets.release_pat || github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
@@ -255,9 +271,20 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "::warning::This dependabot PR's squash body would not parse, so release-please would have dropped the bump entirely. Merging with the body replaced by a pointer to the PR; the subject is untouched. See chrischall/workflows#266."
 
+      - name: Say which token arms this dependabot PR
+        env:
+          HAS_PAT: ${{ secrets.release_pat != '' }}
+        run: |
+          # On `pull_request` a dependabot run sees only Dependabot secrets.
+          # Without the PAT there, GITHUB_TOKEN arms the merge, and a merge it
+          # arms fires no `push` workflow (see the header).
+          if [ "$HAS_PAT" != "true" ]; then
+            echo "::notice::No release PAT in this run (on pull_request, dependabot runs see only Dependabot secrets), so GITHUB_TOKEN arms the merge. Its merge fires no push workflow; release-please picks the bump up on the next push to main. Add the PAT as a Dependabot secret to restore the PAT path."
+          fi
+
       - name: Arm auto-merge for dependabot
         env:
-          GH_TOKEN: ${{ secrets.release_pat }}
+          GH_TOKEN: ${{ secrets.release_pat || github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           OVERRIDE: ${{ steps.relmsg.outputs.override }}
           SUBJECT: ${{ steps.relmsg.outputs.subject }}
@@ -361,7 +388,7 @@ jobs:
     # reviewed on their own PR — so the `Gate` step below also insists the
     # push came from the release identity itself, not from anyone with write
     # access to the branch. Everything here is API calls; PR code is never
-    # checked out (this runs on pull_request_target, with secrets).
+    # checked out (this runs with secrets, on either PR event; see the header).
     if: |
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&

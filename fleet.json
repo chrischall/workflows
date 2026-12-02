@@ -133,7 +133,8 @@
     {
       "repo": "chrischall/musescore-mcp",
       "package_name": "musescore-mcp",
-      "version_files": "src/index.ts"
+      "version_files": "src/index.ts",
+      "auto_merge_event": "pull_request_target"
     },
     {
       "repo": "chrischall/onehome-mcp",
@@ -259,7 +260,8 @@
       "ci": "custom",
       "release": "custom",
       "dependabot": "swift",
-      "release_config": "none"
+      "release_config": "none",
+      "auto_merge_event": "pull_request_target"
     },
     {
       "repo": "chrischall/outlook-to-pdf",
@@ -306,7 +308,8 @@
       "dependabot_ignore": "jaxb",
       "dependabot_extra": "npm:/web,npm:/ops/uptime-worker",
       "dependabot_extra_ignore": "npm:next-lint-peers",
-      "java_version": "25"
+      "java_version": "25",
+      "auto_merge_event": "pull_request_target"
     },
     {
       "repo": "nullnet-app/encore",
@@ -317,7 +320,8 @@
       "dependabot": "gradle",
       "release_config": "none",
       "dependabot_ignore": "kotlin-skie",
-      "dependabot_groups": "skie"
+      "dependabot_groups": "skie",
+      "auto_merge_event": "pull_request_target"
     },
     {
       "repo": "nullnet-app/PassMint",
@@ -326,7 +330,8 @@
       "release": "custom",
       "conventions_hint": "PR labeling, testing expectations, and security posture are in CLAUDE.md.",
       "dependabot": "none",
-      "release_config": "none"
+      "release_config": "none",
+      "auto_merge_event": "pull_request_target"
     },
     {
       "repo": "nullnet-app/StoryMint",
@@ -334,7 +339,8 @@
       "ci": "custom",
       "release": "custom",
       "dependabot": "none",
-      "release_config": "none"
+      "release_config": "none",
+      "auto_merge_event": "pull_request_target"
     },
     {
       "repo": "nullnet-app/nullnet",
@@ -342,7 +348,8 @@
       "ci": "none",
       "release": "none",
       "dependabot": "none",
-      "release_config": "none"
+      "release_config": "none",
+      "auto_merge_event": "pull_request_target"
     },
     {
       "repo": "chrischall/viator-mcp",
@@ -442,7 +449,8 @@
       "release_config": "none",
       "lockfix": "gradle-verify",
       "java_version": "25",
-      "lockfix_gradle_tasks": "-Pallotmint.iosKlibs :shared:build :backend:build :androidApp:build :androidApp:bundleRelease :shared:jsBrowserProductionLibraryDistribution :backend:collectReachabilityMetadata :backend:nativeCompileClasspathJar"
+      "lockfix_gradle_tasks": "-Pallotmint.iosKlibs :shared:build :backend:build :androidApp:build :androidApp:bundleRelease :shared:jsBrowserProductionLibraryDistribution :backend:collectReachabilityMetadata :backend:nativeCompileClasspathJar",
+      "auto_merge_event": "pull_request_target"
     },
     {
       "repo": "nullnet-app/contextmint-bridge",
@@ -562,7 +570,8 @@
       "repo": "chrischall/mcp-host",
       "release": "custom",
       "release_config": "none",
-      "dependabot_ignore": "vitest-major"
+      "dependabot_ignore": "vitest-major",
+      "auto_merge_event": "pull_request_target"
     },
     {
       "repo": "chrischall/skill-mcp",
