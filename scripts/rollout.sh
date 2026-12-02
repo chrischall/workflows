@@ -199,6 +199,7 @@ render() { # render <template> <repo-relative dest>
       -e "s|__FLY_DIR__|$(sed_escape "$FLY_DIR")|g" \
       -e "s|__REREVIEW_ON_PUSH__|$(sed_escape "$REREVIEW_ON_PUSH")|g" \
       -e "s|__SANITIZE_RELEASE_MESSAGE__|$(sed_escape "$SANITIZE_RELEASE_MESSAGE")|g" \
+      -e "s|__AUTO_MERGE_EVENT__|$(sed_escape "$AUTO_MERGE_EVENT")|g" \
       -e "s|__PACKAGE_NAME__|$(sed_escape "$PACKAGE_NAME")|g" \
       -e "s|__RELEASE_TYPE__|$(sed_escape "$RELEASE_TYPE")|g" \
       -e "s|__LOCKFIX_GRADLE_TASKS__|$(sed_escape "$LOCKFIX_GRADLE_TASKS")|g" \
@@ -277,6 +278,15 @@ CI_DISPATCH="$(cfg ci_dispatch)"
 # merge path, every consumer pins `@main`, and there is no staged rollout —
 # so it is canaried on one repo before the fleet is asked to trust it.
 SANITIZE_RELEASE_MESSAGE="$(cfg sanitize_release_message)"
+# The event auto-merge.yml runs on. GitHub blocks `pull_request_target` on
+# public repos by default from 2026-12-02 (every run a `startup_failure`), so
+# the default is `pull_request`; a private repo sets `pull_request_target`,
+# where it still runs and dependabot runs still see Actions secrets.
+AUTO_MERGE_EVENT="$(cfg auto_merge_event)"
+case "${AUTO_MERGE_EVENT:=pull_request}" in
+  pull_request|pull_request_target) ;;
+  *) echo "::error::$REPO: auto_merge_event '$AUTO_MERGE_EVENT' must be pull_request or pull_request_target"; exit 1 ;;
+esac
 # Render the release stub that calls reusable-release-please.yml and carries
 # the `republish_tag` escape hatch (#283). Read here with the other opt-ins
 # because it decides two things — which template renders, and what the PR body

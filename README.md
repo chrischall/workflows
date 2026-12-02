@@ -27,6 +27,16 @@ The pipeline contract: non-release PR → auto-review emits a mandatory
 `pass|warn|fail` verdict → `pass` or `warn` adds `ready-to-merge` → label arms
 native auto-merge and fires deferred CI (the required check) → merge on green.
 
+**The auto-merge stub's event.** `auto-merge.yml` runs on `pull_request` by
+default. GitHub blocks `pull_request_target` on public repositories by default
+from 2026-12-02 (each run a `startup_failure`), which silently stopped every
+PR in the fleet from arming. A private repo sets `auto_merge_event:
+"pull_request_target"` in fleet.json and keeps it, because there dependabot
+runs still see the release PAT. On `pull_request` a dependabot run sees only
+Dependabot secrets, so without a `RELEASE_PAT` Dependabot secret it arms with
+`GITHUB_TOKEN`; that merge fires no `push` workflow, and release-please picks
+the bump up on the next push to main.
+
 One commit gets **one verdict at a time**. Opening a PR with `--label` fires
 `opened` and `labeled` back-to-back into separate concurrency groups (shared
 ones let the second cancel the first, #182), so two LLM reviews of the same
