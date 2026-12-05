@@ -59,6 +59,16 @@ inputs:
       never indexed. Default "false" keeps the registry-scoped, warn-only wait.
     required: false
     default: "false"
+  mcpb-include:
+    description: >-
+      Extra paths for the .mcpb, one per line, relative to each package dir (a
+      directory brings its whole tree). Only used when the package has NO
+      .mcpbignore: then the bundle is an allowlist — manifest.json,
+      package.json, the manifest's server.entry_point, LICENSE, the icons and
+      screenshots the manifest names, and these. A manifest can declare the
+      same in _meta["io.github.chrischall/mcp-publish"].mcpb_include.
+    required: false
+    default: ""
   clawhub-token:
     description: ClawHub token; skipped when empty
     required: false
@@ -265,9 +275,17 @@ runs:
           echo "Resolved $COUNT publishable package dir(s):"; sed 's/^/  /' "$OUT"
         fi
 
+    # A package with its own .mcpbignore packs in place, exactly as it always
+    # has. Without one, stage-mcpb.sh copies an allowlist (manifest.json,
+    # package.json, the manifest's entry point, LICENSE, the icons/screenshots
+    # it names, plus mcpb-include and the manifest's
+    # _meta["io.github.chrischall/mcp-publish"].mcpb_include) into a temp dir
+    # and that dir is packed — so deleting a repo's .mcpbignore is the opt-in.
     - name: Build .mcpb bundle
       if: inputs.publish-mcpb == 'true'
       shell: bash
+      env:
+        MCPB_INCLUDE: ${{ inputs.mcpb-include }}
       run: |
         # One .mcpb per package that ships a manifest.json, collected at the
         # workspace root as <pkg>-<version>.mcpb for the attach step to glob.
@@ -291,6 +309,12 @@ runs:
             # the single-package (".") case NAME is the unscoped repo name, so
             # this is a no-op and the asset filename is unchanged.
             SAFE=$(printf '%s' "$NAME" | sed 's#^@##; s#/#-#g')
+            if [ ! -f .mcpbignore ]; then
+              # Explicit exits: errexit is off in this subshell (see below).
+              STAGE=$(mktemp -d "$RUNNER_TEMP/mcpb-stage.XXXXXX") || exit 1
+              "$GITHUB_ACTION_PATH/stage-mcpb.sh" . "$STAGE" || exit 1
+              cd "$STAGE" || exit 1
+            fi
             # Checked explicitly rather than left to `set -e`: this subshell is
             # the left operand of `|| rc=1`, and bash disables errexit inside a
             # tested context. A failing pack therefore did NOT abort here — `mv`

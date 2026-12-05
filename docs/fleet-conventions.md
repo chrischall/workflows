@@ -289,6 +289,17 @@ dev and break once bundled. `musescore-mcp` imports PDFKit's *standalone* build
 bare `pdfkit` entry reads `.afm` files from disk on construction and crashes in
 any environment without an adjacent `node_modules`.
 
+**What goes in the `.mcpb` is an allowlist — don't keep a `.mcpbignore`.**
+With no `.mcpbignore`, `mcp-publish` stages `manifest.json`, `package.json`,
+the manifest's `server.entry_point`, `LICENSE`, and the icon/icons/screenshots
+the manifest names into a temp dir and packs that. Anything else the server
+needs at runtime is declared, either in the publish stub's `mcpb-include`
+input (one path per line, relative to the package dir) or in the manifest
+(`_meta["io.github.chrischall/mcp-publish"].mcpb_include`, a `0.3`+ manifest
+field). A declared path that is missing or leaves the package dir fails the
+release. A repo that still has a `.mcpbignore` is packed in place by it, as
+before; deleting the file is the switch.
+
 **Add `tests/server-boot.test.ts`.** Spawn the real `dist/bundle.js` with no
 `node_modules` and assert the `initialize` + `tools/list` handshake. It is the
 only test that catches an eager-import crash or a broken bundle, and several

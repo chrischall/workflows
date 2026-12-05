@@ -230,6 +230,13 @@ jobs:
         # pins that duplicates must not mask a genuine failure.
         run: bash scripts/mcp-registry-publish.test.sh
 
+      - name: .mcpb allowlist staging unit tests
+        # Without a .mcpbignore, mcp-publish packs an allowlist staged into a
+        # temp dir; with one, it packs in place as before. A wrong allowlist
+        # ships a bundle with no server in it (or a .env), and the release is
+        # still green — these pin what goes in and that every gap is an error.
+        run: bash scripts/mcpb-stage.test.sh
+
       - name: release-ref resolver unit tests
         # Decides whether a release publishes and as what, on both the fresh
         # release path and the `republish_tag` escape hatch (#283). Its
