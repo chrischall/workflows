@@ -36,6 +36,7 @@ updates:
       - /.github/actions/fork-ci-status
       - /.github/actions/install-mcp-publisher
       - /.github/actions/mcp-publish
+      - /.github/actions/report-ci-gated
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

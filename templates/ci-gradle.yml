@@ -32,8 +32,8 @@ name: CI
 # deferred like any other PR — run=false, nothing builds — until a maintainer's
 # `/auto-review` passes that exact commit (fleet-audit#283; arm-gate/action.yml
 # says why: building unreviewed fork code is the thing worth not doing). An
-# ARMED fork builds, and the reporter below skips its POST on `is_fork`, or it
-# would 403 and fail an otherwise-green job. `ci-fork-status.yml`, which mirrors
+# ARMED fork builds, and the report-ci-gated step below skips its POST for a
+# fork, or it would 403 and fail an otherwise-green job. `ci-fork-status.yml`, which mirrors
 # a fork's result into `ci-gated`, is rendered only for `ci: standard` repos, so
 # in a Gradle repo nothing reports `ci-gated` for a fork: the required context
 # stays unsatisfied and the merge stays blocked until a maintainer lands it.
@@ -102,37 +102,15 @@ jobs:
       #     npm run test
       #     npm run build
 
-      # Flip ci-gated to the real outcome. `always()` so a failed build posts
-      # `failure` (merge stays blocked, checks UI explains why) instead of
-      # leaving a stale `pending`.
+      # Flip ci-gated to the real outcome. MUST be last. `always()` so a failed
+      # or cancelled build still reports instead of leaving a stale `pending`;
+      # the action itself skips un-armed runs, non-PR events and forks, and
+      # reports a gate that ERRORED (empty `run`) as a failure. Cancelled posts
+      # `error` — see the action for why.
       - name: Report ci-gated status
-        # `steps.gate.outcome == 'failure'` matters as much as `run == 'true'`:
-        # a gate step that errors leaves `run` empty, and without this clause
-        # every step below it — including this one — is skipped, so `ci-gated`
-        # keeps whatever value it had and the required status never resolves.
-        # The job is already failed in that case, so the branch below posts
-        # `failure` without further help.
-        if: >-
-          always() && github.event_name == 'pull_request' &&
-          (steps.gate.outputs.run == 'true' || steps.gate.outcome == 'failure')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          JOB_STATUS: ${{ job.status }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          REPO: ${{ github.repository }}
-          IS_FORK: ${{ steps.gate.outputs.is_fork }}
-        run: |
-          # Fork PR: read-only token, so this POST would 403 and turn a green
-          # run red. The gate posted nothing either — ci-gated stays unreported
-          # and the merge stays blocked, which is the intended fork behaviour.
-          if [ "$IS_FORK" = "true" ]; then
-            echo "fork PR → not posting ci-gated (read-only token). The job result above is the real one; the required ci-gated context stays unreported, so the merge stays blocked."
-            echo "To merge once you have reviewed this run, post the status yourself — that IS the maintainer decision this gate defers to:"
-            echo "  gh api repos/$REPO/statuses/$HEAD_SHA -f state=success -f context=ci-gated -f description='fork PR - CI verified by maintainer'"
-            echo "Then: gh pr merge <n> --squash. Note --admin does NOT bypass a repository RULESET, only its bypass_actors list does."
-            exit 0
-          fi
-          if [ "$JOB_STATUS" = "success" ]; then STATE=success; DESC="CI passed"; else STATE=failure; DESC="CI failed — see the ci job log"; fi
-          gh api "repos/$REPO/statuses/$HEAD_SHA" \
-            -f state="$STATE" -f context=ci-gated -f description="$DESC" >/dev/null
-          echo "ci-gated → $STATE"
+        if: always()
+        uses: chrischall/workflows/.github/actions/report-ci-gated@main
+        with:
+          run: ${{ steps.gate.outputs.run }}
+          gate-outcome: ${{ steps.gate.outcome }}
+          job-status: ${{ job.status }}

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Unit tests for the arm-gate action (which reusable-mcp-ci.yml's `Arm gate`
-# step calls) and reusable-mcp-ci.yml's `Report ci-gated status` script — the
-# two places that decide whether CI runs and whether the required `ci-gated`
+# step calls) and the report-ci-gated action (which reusable-mcp-ci.yml's and
+# templates/ci-gradle.yml's `Report ci-gated status` steps call) — the two
+# places that decide whether CI runs and whether the required `ci-gated`
 # context gets posted.
 #
 # Both are pure bash over env vars with a single external dependency (`gh`), so
@@ -33,6 +34,8 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 WF="$HERE/.github/workflows/reusable-mcp-ci.yml"
 ACT="$HERE/.github/actions/arm-gate/action.yml"
 FORK="$HERE/.github/actions/fork-ci-status/action.yml"
+REP="$HERE/.github/actions/report-ci-gated/action.yml"
+GRADLE="$HERE/templates/ci-gradle.yml"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -45,15 +48,27 @@ bad() { FAIL=$((FAIL+1)); printf 'FAIL %s\n     %s\n' "$1" "$2"; }
 # (fleet-audit#1142). reusable-mcp-ci.yml's `Arm gate` step used to carry an
 # inline copy marked KEEP IN SYNC, and every gate fix (#283) had to land twice.
 # Its gate job now calls the action; what is extracted from the workflow is
-# that wiring (checked below), plus the reporter, which is still inline.
+# that wiring (checked below). The reporter is the same story: it lived inline
+# in reusable-mcp-ci.yml AND as a ~35-line copy in templates/ci-gradle.yml and
+# 16 bespoke CI files, and the copies disagreed about a cancelled run. It is
+# now the report-ci-gated action; both callers' wiring is checked below.
 ruby -ryaml -rjson -e '
   wf = YAML.load_file(ARGV[0])
   gate = wf["jobs"]["gate"]["steps"].find { |s| s["name"] == "Arm gate" }
   rep  = wf["jobs"]["ci"]["steps"].find { |s| s["name"] == "Report ci-gated status" }
   abort("could not find `Arm gate` step") unless gate
   abort("could not find `Report ci-gated status` step") unless rep
-  File.write(ARGV[1], JSON.generate({ "step" => gate, "outputs" => wf["jobs"]["gate"]["outputs"] }))
-  File.write(ARGV[2], rep["run"])
+  gr = YAML.load(File.read(ARGV[9]).gsub(/__[A-Z_]+__/, "x"))
+  grep_ = gr["jobs"]["ci"]["steps"].find { |s| s["name"] == "Report ci-gated status" }
+  abort("could not find `Report ci-gated status` step in ci-gradle.yml") unless grep_
+  File.write(ARGV[1], JSON.generate({ "step" => gate, "outputs" => wf["jobs"]["gate"]["outputs"],
+                                      "report" => rep, "gradle_report" => grep_,
+                                      "gradle_last" => gr["jobs"]["ci"]["steps"].last["name"] }))
+  ract = YAML.load_file(ARGV[8])
+  rstep = ract["runs"]["steps"].find { |s| s["run"] }
+  abort("could not find a run step in report-ci-gated") unless rstep
+  File.write(ARGV[2], rstep["run"])
+  File.write(ARGV[10], JSON.generate({ "inputs" => ract["inputs"], "env" => rstep["env"], "shell" => rstep["shell"] }))
 
   act = YAML.load_file(ARGV[3])
   step = act["runs"]["steps"].find { |s| s["run"] }
@@ -68,7 +83,8 @@ ruby -ryaml -rjson -e '
   abort("could not find a run step in fork-ci-status") unless fstep
   File.write(ARGV[6], fstep["run"])
 ' "$WF" "$TMP/gate.json" "$TMP/report.sh" "$ACT" "$TMP/armgate.sh" "$FORK" "$TMP/fork.sh" "$TMP/armgate.json" \
-  || { echo "FAIL: could not extract steps from $WF / $ACT"; exit 1; }
+  "$REP" "$GRADLE" "$TMP/report.json" \
+  || { echo "FAIL: could not extract steps from $WF / $ACT / $REP / $GRADLE"; exit 1; }
 
 # --- fake gh ---------------------------------------------------------------
 # Records the call instead of hitting the API, so a test can assert both THAT a
@@ -165,18 +181,21 @@ report_case() {
   local name="$1" want_post="$2"; shift 2
   local dir; dir="$(mktemp -d "$TMP/case.XXXXXX")"
   export GH_CALLS="$dir/gh"; : > "$GH_CALLS"
-  export GH_TOKEN=x JOB_STATUS=success GATE_RESULT=success HEAD_SHA=deadbeef \
-         PR_HEAD_REPO="$BASE" REPO="$BASE"
+  export GH_TOKEN=x EVENT_NAME=pull_request RUN=true JOB_STATUS=success GATE_OUTCOME=success \
+         HEAD_SHA=deadbeef PR_HEAD_REPO="$BASE" REPO="$BASE"
   local kv; for kv in "$@"; do export "${kv?}"; done
 
-  bash -e "$TMP/report.sh" >"$dir/log" 2>&1
+  # A composite step's `shell: bash` runs as bash -eo pipefail.
+  bash -eo pipefail "$TMP/report.sh" >"$dir/log" 2>&1
+  local rc=$?
   local got_post; got_post="$(posted_state "$GH_CALLS")"
-  if [ "$got_post" = "$want_post" ]; then
+  if [ "$got_post" = "$want_post" ] && [ "$rc" -eq 0 ]; then
     ok "report: $name (post=$got_post)"
   else
-    bad "report: $name" "got post=$got_post; wanted $want_post
+    bad "report: $name" "got post=$got_post rc=$rc; wanted $want_post rc=0
      $(sed 's/^/     /' "$dir/log")"
   fi
+  REPORT_LAST_DESC="$(grep 'statuses/' "$GH_CALLS" | head -1 | sed -n 's/.*description=//p')"
 }
 
 echo "── reusable-mcp-ci.yml's gate job calls the one arm-gate action ──"
@@ -374,13 +393,79 @@ armgate_is_fork "push event"          false EVENT_NAME=push PR_HEAD_REPO=""
 armgate_is_fork "fork"                true  PR_HEAD_REPO=someone/example
 armgate_is_fork "fork in fail mode"   true  MODE=fail PR_HEAD_REPO=someone/example
 
-echo "── Report ci-gated status ──"
+echo "── Report ci-gated status (report-ci-gated action) ──"
 report_case "same-repo tests passed → success"       success
 report_case "same-repo tests failed → failure"       failure JOB_STATUS=failure
-report_case "gate job errored → failure, not success" failure GATE_RESULT=failure JOB_STATUS=success
+report_case "gate job errored → failure, not success" failure GATE_OUTCOME=failure RUN= JOB_STATUS=success
+report_case "gate step errored (one-job CI) → failure" failure GATE_OUTCOME=failure RUN= JOB_STATUS=failure
 report_case "fork passed → post nothing"             none    PR_HEAD_REPO=someone/example-mcp
 report_case "fork failed → post nothing"             none    PR_HEAD_REPO=someone/example-mcp JOB_STATUS=failure
-report_case "fork + gate errored → post nothing"     none    PR_HEAD_REPO=someone/example-mcp GATE_RESULT=failure
+report_case "fork + gate errored → post nothing"     none    PR_HEAD_REPO=someone/example-mcp GATE_OUTCOME=failure RUN=
+# The guard lives in the action, so a caller's `if: always()` is enough: an
+# un-armed run (or a suppressed duplicate) must leave the gate's status alone —
+# posting here would turn the gate's yellow `pending` into a green that no
+# build earned.
+report_case "un-armed (run=false) → post nothing"    none    RUN=false
+report_case "un-armed, job green → post nothing"     none    RUN=false JOB_STATUS=success
+report_case "push event → post nothing"              none    EVENT_NAME=push
+# Cancelled: the one place the 16 copies disagreed (infra.md §1f). Decided
+# once here: `error`, described as a cancellation. It blocks the merge exactly
+# as `failure` does (the ruleset needs `success`), arm-gate and ci-fork-status
+# treat it as terminal like `failure`, and stuck-arm-sweep skips it like
+# `failure` — but a maintainer reading the PR sees "cancelled, re-run", not
+# "CI failed" with a log that shows no failure.
+report_case "cancelled run → error, not failure"     error   JOB_STATUS=cancelled
+case "$REPORT_LAST_DESC" in
+  *cancelled*) ok "report: a cancelled run says it was cancelled" ;;
+  *) bad "report: a cancelled run says it was cancelled" "description: $REPORT_LAST_DESC" ;;
+esac
+report_case "gate errored, then cancelled → failure" failure GATE_OUTCOME=failure RUN= JOB_STATUS=cancelled
+
+echo "── report-ci-gated: inputs, and both callers' wiring ──"
+rj() { jq -r "$1" "$TMP/report.json"; }
+for i in run gate-outcome job-status; do
+  if [ "$(rj ".inputs[\"$i\"] // null | type")" = "object" ]; then ok "report-ci-gated: declares input $i"
+  else bad "report-ci-gated: declares input $i" "missing"; fi
+done
+if [ "$(rj '.inputs["job-status"].required // false | tostring')" = "true" ]; then ok "report-ci-gated: job-status is required (job.status is the caller's)"
+else bad "report-ci-gated: job-status is required" "$(rj '.inputs["job-status"] | tostring')"; fi
+if [ "$(rj '.shell // ""')" = "bash" ]; then ok "report-ci-gated: shell bash"
+else bad "report-ci-gated: shell bash" "shell: $(rj '.shell // "(none)"')"; fi
+for pair in 'RUN=${{ inputs.run }}' 'GATE_OUTCOME=${{ inputs.gate-outcome }}' 'JOB_STATUS=${{ inputs.job-status }}' \
+            'EVENT_NAME=${{ github.event_name }}' 'HEAD_SHA=${{ github.event.pull_request.head.sha }}' \
+            'PR_HEAD_REPO=${{ github.event.pull_request.head.repo.full_name }}' 'REPO=${{ github.repository }}'; do
+  k="${pair%%=*}"; v="${pair#*=}"
+  if [ "$(rj ".env.$k // \"\"")" = "$v" ]; then ok "report-ci-gated: env $k"
+  else bad "report-ci-gated: env $k" "got $(rj ".env.$k // \"(none)\"")"; fi
+done
+
+# caller_case <label> <jq path into gate.json> <run> <gate-outcome>
+caller_case() {
+  local label="$1" path="$2" want_run="$3" want_outcome="$4"
+  local u; u="$(jq -r "$path.uses // \"\"" "$TMP/gate.json")"
+  if [ "$u" = "chrischall/workflows/.github/actions/report-ci-gated@main" ]; then ok "$label: uses report-ci-gated@main"
+  else bad "$label: uses report-ci-gated@main" "uses: ${u:-(none)}"; fi
+  if [ "$(jq -r "$path | has(\"run\")" "$TMP/gate.json")" = "false" ]; then ok "$label: no inline reporter copy"
+  else bad "$label: no inline reporter copy" "still has a run: block"; fi
+  local w
+  for w in "run=$want_run" "gate-outcome=$want_outcome" 'job-status=${{ job.status }}'; do
+    local k="${w%%=*}" v="${w#*=}"
+    if [ "$(jq -r "$path.with[\"$k\"] // \"\"" "$TMP/gate.json")" = "$v" ]; then ok "$label: with $k"
+    else bad "$label: with $k" "got $(jq -r "$path.with[\"$k\"] // \"(none)\"" "$TMP/gate.json"), want $v"; fi
+  done
+  case "$(jq -r "$path.if // \"\"" "$TMP/gate.json")" in
+    *'always()'*) ok "$label: runs always() (a failed or cancelled build still reports)" ;;
+    *) bad "$label: runs always()" "if: $(jq -r "$path.if // \"(none)\"" "$TMP/gate.json")" ;;
+  esac
+}
+caller_case "reusable-mcp-ci.yml" .report '${{ needs.gate.outputs.run }}' '${{ needs.gate.result }}'
+caller_case "ci-gradle.yml"       .gradle_report '${{ steps.gate.outputs.run }}' '${{ steps.gate.outcome }}'
+if [ "$(jq -r .gradle_last "$TMP/gate.json")" = "Report ci-gated status" ]; then ok "ci-gradle.yml: the reporter is the last step"
+else bad "ci-gradle.yml: the reporter is the last step" "last: $(jq -r .gradle_last "$TMP/gate.json")"; fi
+case "$(jq -r '.report.if // ""' "$TMP/gate.json")" in
+  *"inputs.gate-mode == 'status'"*) ok "reusable-mcp-ci.yml: reporter only in status mode" ;;
+  *) bad "reusable-mcp-ci.yml: reporter only in status mode" "if: $(jq -r '.report.if // ""' "$TMP/gate.json")" ;;
+esac
 
 echo "── fork-ci-status reporter (posts ci-gated from the BASE repo) ──"
 # skylight-mcp#148. This reporter used to mirror the workflow_run CONCLUSION

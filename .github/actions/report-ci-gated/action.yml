@@ -1,0 +1,112 @@
+name: Report ci-gated status
+description: >
+  Flip the `ci-gated` commit status to CI's real outcome — the closing half of
+  the deferred-merge gate whose opening half is arm-gate (status mode). Use as
+  the LAST step of a gated CI job with `if: always()`, so a failed or cancelled
+  build still reports instead of leaving the gate's `pending` stranded:
+
+    - name: Report ci-gated status
+      if: always()
+      uses: chrischall/workflows/.github/actions/report-ci-gated@main
+      with:
+        run: ${{ steps.gate.outputs.run }}
+        gate-outcome: ${{ steps.gate.outcome }}
+        job-status: ${{ job.status }}
+
+  (A two-job caller like reusable-mcp-ci.yml passes `needs.gate.outputs.run`
+  and `needs.gate.result` instead.) The job needs `permissions: statuses:
+  write`, which arm-gate's status mode already requires.
+
+  The whole guard lives here, so `always()` is all a caller writes. It posts
+  nothing on a non-PR event, nothing on a run the gate deferred or suppressed
+  (run != true — posting would turn the gate's yellow `pending` into a green no
+  build earned), and nothing on a fork PR (its token is read-only, so the POST
+  would 403 and turn a green run red; ci-fork-status reports forks). A gate
+  that ERRORED leaves `run` empty, so `gate-outcome == failure` reports too —
+  without it the required status would never resolve.
+
+  Outcome → state:
+    gate failed        → failure  "arm gate failed"
+    job success        → success  "CI passed"
+    job cancelled      → error    "CI cancelled — not a failure, re-run to retry"
+    anything else      → failure  "CI failed"
+
+  Cancelled is `error`, not `failure` (decided here once; the 16 hand-copied
+  reporters disagreed, 3 to 13). Both block the merge identically — the
+  ruleset requires `success` — and every reader of `ci-gated` treats them
+  alike: arm-gate and ci-fork-status never revert either (terminal), and
+  stuck-arm-sweep skips both. The difference is only what a maintainer reads:
+  a run cancelled by a superseding push or by hand did not fail, and calling
+  it "CI failed" sends them to a log with no failure in it.
+
+inputs:
+  run:
+    description: >-
+      The arm gate's `run` output (steps.gate.outputs.run, or
+      needs.gate.outputs.run). Anything but "true" means CI did not run.
+    required: false
+    default: ""
+  gate-outcome:
+    description: >-
+      The arm gate's outcome (steps.gate.outcome, or needs.gate.result).
+      "failure" means the gate itself errored, which is reported as a failure.
+    required: false
+    default: ""
+  job-status:
+    description: >-
+      Pass the CALLING job's `job.status` (success, failure
+      or cancelled). Required: inside a composite action it cannot be read.
+    required: true
+  token:
+    description: Token with statuses:write. Defaults to the job token.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Report ci-gated status
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        RUN: ${{ inputs.run }}
+        GATE_OUTCOME: ${{ inputs.gate-outcome }}
+        JOB_STATUS: ${{ inputs.job-status }}
+        EVENT_NAME: ${{ github.event_name }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        REPO: ${{ github.repository }}
+      run: |
+        if [ "$EVENT_NAME" != "pull_request" ]; then
+          echo "$EVENT_NAME event → no ci-gated status to report (it gates PRs only)"
+          exit 0
+        fi
+        if [ "$RUN" != "true" ] && [ "$GATE_OUTCOME" != "failure" ]; then
+          echo "CI did not run (gate deferred or suppressed it) → leaving ci-gated as the gate set it"
+          exit 0
+        fi
+        # Fork PR: read-only token, so this POST would 403 and turn a
+        # legitimately green run red. The gate posted nothing either;
+        # ci-fork-status.yml (standard repos) reports a fork's ci-gated.
+        if [ -n "$PR_HEAD_REPO" ] && [ "$PR_HEAD_REPO" != "$REPO" ]; then
+          echo "fork PR ($PR_HEAD_REPO) → not posting ci-gated (read-only token). The job result above is the real one; until something reports ci-gated, the merge stays blocked."
+          echo "To merge once you have reviewed this run, post the status yourself — that IS the maintainer decision this gate defers to:"
+          echo "  gh api repos/$REPO/statuses/$HEAD_SHA -f state=success -f context=ci-gated -f description='fork PR - CI verified by maintainer'"
+          echo "Then: gh pr merge <n> --squash. Note --admin does NOT bypass a repository RULESET, only its bypass_actors list does."
+          exit 0
+        fi
+        # Gate first: in a two-job caller a failed gate job skips every build
+        # step, so the reporting job's own status is `success` and would
+        # otherwise report a CI pass that never ran.
+        if [ "$GATE_OUTCOME" = "failure" ]; then
+          STATE=failure; DESC="arm gate failed — see the gate log"
+        elif [ "$JOB_STATUS" = "success" ]; then
+          STATE=success; DESC="CI passed"
+        elif [ "$JOB_STATUS" = "cancelled" ]; then
+          STATE=error; DESC="CI cancelled — not a failure, re-run to retry"
+        else
+          STATE=failure; DESC="CI failed — see the ci job log"
+        fi
+        gh api "repos/$REPO/statuses/$HEAD_SHA" \
+          -f state="$STATE" -f context=ci-gated -f description="$DESC" >/dev/null
+        echo "ci-gated → $STATE ($DESC)"

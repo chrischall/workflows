@@ -14,6 +14,7 @@ Reusable GitHub Actions workflows and composite actions for the fleet
 | `.github/workflows/reusable-dependabot-lockfix.yml` | reusable workflow | repos with derived lockfiles dependabot can't refresh |
 | `.github/workflows/reusable-release-please.yml` | reusable workflow | MCP repos by default (via `templates/release-please-reusable.yml`; `reusable_release: ""` opts out) |
 | `.github/actions/arm-gate` | composite action | bespoke-CI repos (gradle, swift), and `reusable-mcp-ci.yml`'s gate job |
+| `.github/actions/report-ci-gated` | composite action | the last step of the same bespoke CI jobs, and `reusable-mcp-ci.yml`'s `ci` job |
 | `templates/ci-gradle.yml` | starter template | Gradle/KMP repos |
 | `templates/dependabot-lockfix-{npm,gradle,gradle-verify}.yml` | stub templates | repos with `lockfix` set in `fleet.json` |
 | `templates/dependabot-{npm,gradle,swift,uv,actions}.yml` | repo-config template | renders `.github/dependabot.yml`; ecosystem picked by `dependabot` in `fleet.json` |
@@ -89,9 +90,9 @@ pre-arming labels, leaving a PR armed for auto-merge and blocked on a required
 status with no further event coming to clear it (#188).
 Fork PRs cannot post their OWN `ci-gated`: their `GITHUB_TOKEN` is capped
 read-only whatever the stub requests, so the POST 403s. The `ci` job therefore
-posts nothing for them. Bespoke-CI repos get the same rule from `arm-gate`,
-which publishes `is_fork` for their reporter step to guard on
-(`templates/ci-gradle.yml` shows the shape).
+posts nothing for them. Bespoke-CI repos get the same rule from the
+`report-ci-gated` action, their last step (`templates/ci-gradle.yml` shows the
+shape).
 
 An UN-ARMED fork does not build at all. It used to — on the reasoning that the
 unreported `ci-gated` context blocked the merge anyway — but `ci-fork-status.yml`
@@ -300,6 +301,14 @@ PR FAILS the required `ci` check rather than skipping it (a skipped required
 check counts as satisfied and would let the merge button go live before CI ran).
 Drop it in as the first step of the CI job; `templates/ci-gradle.yml` is a
 ready-to-adapt Gradle/KMP starting point that uses it.
+
+`report-ci-gated` is the other half: the last step of the same job, under
+`if: always()`, flips `ci-gated` to the real outcome. It replaces the ~35-line
+reporter that was copied into every bespoke CI file — copies that disagreed
+about a cancelled run. The rule is now one place: a cancelled run posts
+`error` ("CI cancelled — not a failure, re-run to retry"), which blocks the
+merge exactly as `failure` does and is treated as terminal by every reader of
+`ci-gated`. `reusable-mcp-ci.yml`'s `ci` job calls it too.
 
 `reusable-cloudflare-deploy.yml` standardizes shipping a Next.js `web/` app to
 Cloudflare Workers via OpenNext (`npm ci` → `opennextjs-cloudflare build` →
