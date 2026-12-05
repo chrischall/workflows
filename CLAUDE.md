@@ -151,9 +151,12 @@ of several", and dropping a pin doesn't fail a release, it silently starts
 shipping the repo's other skills under new slugs. `docs/fleet-conventions.md`
 is the canonical statement of this; don't restate it elsewhere.
 
-The composite actions have no tests. The only way to validate an action change
+Most composite actions have no tests. The only way to validate a change to one
 is to run it against a real consumer repo, so make changes small and verify in
-the Actions UI of the repo you rolled out to.
+the Actions UI of the repo you rolled out to. The Apple actions are the
+exception: their bash lives in sibling `.sh` files that
+`scripts/apple-actions.test.sh` runs against stub `security` and `asc` — keep
+new logic there, not inline in `action.yml`.
 
 `scripts/` is different — `scripts/rollout.test.sh` unit-tests `rollout.sh
 --check` by stubbing `gh` and pointing the real script at a fixture fleet, and

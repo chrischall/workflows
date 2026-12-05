@@ -27,7 +27,11 @@ updates:
   - package-ecosystem: github-actions
     directories:
       - /
+      - /.github/actions/apple-build-number
+      - /.github/actions/apple-signing
+      - /.github/actions/apple-signing-cleanup
       - /.github/actions/arm-gate
+      - /.github/actions/asc-upload
       - /.github/actions/credit-contributors
       - /.github/actions/fork-ci-status
       - /.github/actions/install-mcp-publisher

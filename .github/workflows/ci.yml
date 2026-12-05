@@ -246,6 +246,15 @@ jobs:
         # the declared lockfiles.
         run: bash scripts/lockfix.test.sh
 
+      - name: Apple signing actions unit tests
+        # apple-signing / apple-signing-cleanup / asc-upload /
+        # apple-build-number all run on the ONE shared, non-ephemeral
+        # self-hosted Mac, so every failure lands on the next job: a keychain
+        # left in the search list, a .p12 or .p8 left on disk, another job's
+        # provisioning profile deleted. These run the shipped scripts against
+        # stub `security` and `asc` and pin that hygiene.
+        run: bash scripts/apple-actions.test.sh
+
       - name: rollout.sh unit tests
         # --check is what the daily drift sweep runs, and its failure mode is
         # silent under-reporting rather than a crash — nothing downstream would

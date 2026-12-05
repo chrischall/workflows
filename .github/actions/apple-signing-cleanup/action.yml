@@ -1,0 +1,17 @@
+name: Apple signing cleanup
+description: >-
+  Undo apple-signing on the shared self-hosted Mac: restore the user keychain
+  search list (keeping any entry added mid-job by someone else), delete the job
+  keychain, remove exactly the provisioning profiles the job installed, and
+  delete the job-local .p8, asc config and decoded files. Use as the LAST step
+  of the job with `if: always()` (after any failure-path artifact upload).
+  Never fails the job; a no-op when apple-signing did not run.
+
+runs:
+  using: composite
+  steps:
+    - name: Remove the signing material
+      shell: bash
+      # RUNNER_TEMP, so this runs even if checkout never happened.
+      working-directory: ${{ runner.temp }}
+      run: bash "$GITHUB_ACTION_PATH/cleanup.sh"

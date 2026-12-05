@@ -21,6 +21,7 @@ Reusable GitHub Actions workflows and composite actions for the fleet
 | `templates/release-notes.yml` | repo-config template | renders `.github/release.yml`; all repos unless `release_notes: none` |
 | `.github/actions/mcp-publish` | composite action | MCP publishers |
 | `.github/actions/install-mcp-publisher` | composite action | via mcp-publish |
+| `.github/actions/apple-signing`, `apple-signing-cleanup`, `asc-upload`, `apple-build-number` | composite actions | Apple deploy jobs on the shared self-hosted Mac (see [Apple signing actions](#apple-signing-actions)) |
 | `.github/workflows/fleet-catalog.yml` | this repo's own nightly schedule | none — builds `catalog.json` from each public fleet repo's `mint.yaml`, or each `packages/*/mint.yaml` of a monorepo (`scripts/build-fleet-catalog.py`, kinds in `catalog-kinds.json`) and publishes it to https://chrischall.github.io/workflows/catalog.json, mcp-host's `FLEET_CATALOG_URL` |
 
 The pipeline contract: non-release PR → auto-review emits a mandatory
@@ -445,6 +446,60 @@ also asserts no workflow defines a colour for a label `labels.json` already
 owns, since `followup-orphan-sweep.yml` creates `orphaned-followup` on demand
 and two definitions would mean the colour depends on who reached the repo
 first.
+
+### Apple signing actions
+
+Four composite actions for the TestFlight / App Store Connect / Developer ID
+jobs, all of which run on the org's one shared, non-ephemeral self-hosted Mac.
+Each keeps its bash in a sibling `.sh` that `scripts/apple-actions.test.sh`
+runs against stub `security` and `asc`.
+
+- `apple-build-number` — `run_number*100 + run_attempt` (override with
+  `build-number`), plus an optional `marketing-version` normalised to `X.Y.Z`.
+- `apple-signing` — job-scoped keychain (random password, prepended to the
+  user search list, default/login keychains untouched), `.p12`s imported with
+  `-T` for named tools (never `-A`), profiles by ASC id or base64 env var
+  installed by UUID and recorded only if this job created them, the ASC key as
+  a job-local `.p8` with `ASC_BYPASS_KEYCHAIN` + an empty job-local
+  `ASC_CONFIG_PATH`, and `DEVELOPER_DIR`. Secrets are read from env vars the
+  inputs **name** (defaults: `DIST_CERT_P12_B64`/`DIST_CERT_PASSWORD`,
+  `ASC_KEY_ID`/`ASC_ISSUER_ID`/`ASC_PRIVATE_KEY_B64`), because a composite
+  action has no `secrets` context — map them on the step's `env:`.
+- `apple-signing-cleanup` — the other half. Composite actions have no post
+  step, so it must be the job's **last** step, under `if: always()`. Restores
+  the search list (keeping entries someone else added mid-job), deletes the
+  keychain, removes only the recorded profiles, and never fails the job.
+- `asc-upload` — `asc publish testflight` for an `.ipa` or `.pkg`; `group:
+  internal` attaches to every internal beta group, blank uploads only. Checks
+  the runner's asc supports every flag before uploading.
+
+```yaml
+    runs-on: [self-hosted, macOS]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: ver
+        uses: chrischall/workflows/.github/actions/apple-build-number@main
+        with:
+          marketing-version: ${{ inputs.marketing_version }}
+      - uses: chrischall/workflows/.github/actions/apple-signing@main
+        env:
+          DIST_CERT_P12_B64: ${{ secrets.DIST_CERT_P12_B64 }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+        with:
+          profile-ids: |
+            4322ZZ3WLW
+      # ... archive + export using $ASC_PRIVATE_KEY_PATH etc. ...
+      - uses: chrischall/workflows/.github/actions/asc-upload@main
+        with:
+          app-id: "1234567890"
+          ipa: build/App.ipa
+          group: internal
+      - if: always()
+        uses: chrischall/workflows/.github/actions/apple-signing-cleanup@main
+```
 
 ### Repo-config templates (outside `.github/workflows/`)
 

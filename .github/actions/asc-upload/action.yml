@@ -1,0 +1,74 @@
+name: App Store Connect upload
+description: >-
+  Upload an .ipa or .pkg to App Store Connect / TestFlight with the runner's
+  Homebrew asc (`asc publish testflight`), authenticated only by the job-scoped
+  credentials apple-signing exported — run apple-signing (asc-api-key: true)
+  earlier in the same job. Verifies the runner's asc supports every flag before
+  uploading. With no group the build is uploaded without attaching testers;
+  `internal` attaches it to every internal beta group (never an external one).
+
+inputs:
+  app-id:
+    description: Numeric App Store Connect app id.
+    required: true
+  ipa:
+    description: Path of the .ipa to upload (exactly one of ipa / pkg).
+    required: false
+    default: ""
+  pkg:
+    description: Path of the .pkg to upload (needs version, build-number and platform).
+    required: false
+    default: ""
+  group:
+    description: "Blank = upload only; `internal` = every internal beta group; otherwise comma-separated beta group ids."
+    required: false
+    default: ""
+  platform:
+    description: ASC platform, e.g. IOS or MAC_OS (required for pkg).
+    required: false
+    default: ""
+  version:
+    description: Marketing version X.Y.Z (required for pkg).
+    required: false
+    default: ""
+  build-number:
+    description: Build number (required for pkg).
+    required: false
+    default: ""
+  wait:
+    description: "'true' to wait for App Store Connect processing."
+    required: false
+    default: "true"
+  asc-path:
+    description: The runner's asc binary.
+    required: false
+    default: /opt/homebrew/bin/asc
+
+outputs:
+  build-id:
+    description: The uploaded build's id, when asc reported one.
+    value: ${{ steps.upload.outputs.build-id }}
+  processing-state:
+    description: The build's processing state, when asc reported one.
+    value: ${{ steps.upload.outputs.processing-state }}
+  result-json:
+    description: Path of asc's JSON result.
+    value: ${{ steps.upload.outputs.result-json }}
+
+runs:
+  using: composite
+  steps:
+    - name: Upload to App Store Connect
+      id: upload
+      shell: bash
+      env:
+        APP_ID: ${{ inputs.app-id }}
+        IPA: ${{ inputs.ipa }}
+        PKG: ${{ inputs.pkg }}
+        GROUP: ${{ inputs.group }}
+        PLATFORM: ${{ inputs.platform }}
+        VERSION: ${{ inputs.version }}
+        BUILD_NUMBER: ${{ inputs.build-number }}
+        WAIT: ${{ inputs.wait }}
+        ASC_BIN: ${{ inputs.asc-path }}
+      run: bash "$GITHUB_ACTION_PATH/upload.sh"
