@@ -146,7 +146,7 @@ jobs:
           # build code and must not be able to read credentials.
           persist-credentials: false
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         if: inputs.node-version != ''
         with:
           node-version: ${{ inputs.node-version }}
