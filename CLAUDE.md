@@ -170,7 +170,10 @@ report that quietly says less than it should, which nothing downstream notices.
 (publishing constraints, bundling, stdio, versioning, write-verification,
 transport archetypes). That doc is the canonical home — when a convention would
 otherwise get copy-pasted into another repo's CLAUDE.md, put it there and link
-it instead.
+it instead. Repo CLAUDE.md files link to its sections by heading, so
+`scripts/fleet-conventions.test.sh` pins the linked headings and checks the
+version-file list against `templates/release-please-config.json`. Rename a
+linked heading only together with the fleet's pointers.
 
 Policy that applies to *all* my work (PR/merge/label rules, auto-review
 follow-ups) lives in `~/.claude/CLAUDE.md` and must not be duplicated here.

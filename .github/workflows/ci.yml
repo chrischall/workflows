@@ -318,3 +318,10 @@ jobs:
         # release.yml names labels, labels.json creates them, and if they drift
         # apart the only symptom is a changelog section that stays empty.
         run: bash scripts/labels.test.sh
+
+      - name: fleet-conventions doc tests
+        # Repo CLAUDE.md files link to fleet-conventions.md's canonical
+        # sections by heading instead of restating them, so a renamed heading
+        # strands every pointer silently. The version-file list is also checked
+        # against templates/release-please-config.json, the config it describes.
+        run: bash scripts/fleet-conventions.test.sh

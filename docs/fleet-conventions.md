@@ -9,6 +9,29 @@ Policy (PR titles, merge/label rules, auto-review follow-ups) lives in
 `~/.claude/CLAUDE.md`, not here. CI pipeline mechanics live in this repo's
 `README.md`.
 
+Two companion documents live in `chrischall/mcp-utils`, and each has its own
+job:
+
+- [`skills/mcp-fleet-builder/SKILL.md`](https://github.com/chrischall/mcp-utils/blob/main/skills/mcp-fleet-builder/SKILL.md)
+  is the *how to build* procedure for a new fleet MCP or fpx skill. This doc
+  holds the *rules*. When the two disagree about a rule, this doc wins; fix
+  whichever one is stale.
+- [`docs/CENTRALIZATION-2026-12.md`](https://github.com/chrischall/mcp-utils/blob/main/docs/CENTRALIZATION-2026-12.md)
+  is the migration brief for the 2026-12 centralization. It says what each new
+  mcp-utils API replaces and how a repo adopts it. The workflows half of that
+  work is [Shared CI, release and deploy building blocks](#shared-ci-release-and-deploy-building-blocks)
+  below.
+
+**Pointing a repo `CLAUDE.md` here.** A repo `CLAUDE.md` that restates the
+version-file list, "don't bump versions" or the `server.json` length limit
+should replace the block with a link to the matching section:
+[Don't hand-bump versions or tags](#dont-hand-bump-versions-or-tags),
+[The files that carry the version](#the-files-that-carry-the-version), or
+[`server.json` description: 100 characters max](#serverjson-description-100-characters-max).
+Keep only what differs in that repo, such as an extra `src/` file that carries
+the version marker. `scripts/fleet-conventions.test.sh` keeps these headings
+stable, so the links do not break.
+
 Most of what follows was learned the hard way in one repo and is recorded here
 so the next repo doesn't relearn it. Attributions name where it was found.
 
@@ -119,17 +142,6 @@ That hard failure was expensive: it exited before the npm publish, so a repo
 that grew a second skill kept tagging releases that shipped nothing. zola-mcp
 tagged 1.6.0, 1.6.1 and 1.6.2 while npm stayed at 1.5.0.
 
-**The MCP Registry caps `server.json`'s `description` at 100 characters.** Over
-that, `mcp-publisher publish` fails with HTTP 422 (`validation failed: expected
-length <= 100, location: body.description`). The other description fields
-(`manifest.json`, `.claude-plugin/plugin.json`,
-`.claude-plugin/marketplace.json`) have no published length constraint. Check
-before committing a description change:
-
-```sh
-jq -r '.description | length' server.json
-```
-
 **`--provenance` requires a public source repo.** It 422s on a private one, and
 trusted publishing would attach it automatically — which is why a repo that
 must stay private publishes with a classic npm token instead
@@ -149,6 +161,21 @@ fix; that was the bug.)
 `mcp-marketplace` catalog is produced by its `scripts/regen.py` reading each
 repo's own file — a version bump here doesn't reach the marketplace until that
 regen runs. Plugin `name`s must be unique across the whole catalog.
+
+### `server.json` description: 100 characters max
+
+The MCP Registry caps `server.json`'s `description` at 100 characters. Over
+that, `mcp-publisher publish` fails with HTTP 422 (`validation failed: expected
+length <= 100, location: body.description`). By then `mcp-publish` has already
+published to npm, and the failure skips the steps after it: the ClawHub skill
+publish and the `.mcpb`/`.skill` upload to the GitHub Release. The other description fields (`manifest.json`,
+`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`) have no
+published length constraint, so they can carry the longer text. Check before
+committing a description change:
+
+```sh
+jq -r '.description | length' server.json
+```
 
 ### First-party dependency bumps
 
@@ -251,24 +278,79 @@ reach a lockfile on its own.
 
 ## Versioning
 
-release-please owns every version. Never hand-bump, never hand-tag.
+### Don't hand-bump versions or tags
 
-**Register every version-bearing file in `release-please-config.json`'s
-`extra-files`, and tag the line with `// x-release-please-version`.** An
-unregistered file drifts silently — release-please trusts its own bump logic
-and there is no in-workflow guard. `ioffice-mcp` found
-`.claude-plugin/marketplace.json` → `plugins[].source.version` lagging a full
-minor version this way; that field is worth auditing repo by repo.
+release-please owns every version. Never edit a version field by hand, never
+create a tag, and never cut a release by any route other than merging the
+release PR that release-please opens. A hand bump either collides with the
+next release PR or leaves one of the files below behind; a hand tag gives
+release-please a release it did not make, and the publish job never runs for
+it. The text that becomes the squash commit decides the bump (see "Which text
+becomes the commit" above): only `feat`, `fix` and `!`/`BREAKING CHANGE` cut
+a release. When a release is needed, land a `fix:`/`feat:` change (an empty
+`fix:` commit works) and let release-please propose it.
 
-**Add the drift guard.** `versionSyncTest` from `@chrischall/mcp-utils/test`
-fails CI when a `x-release-please-version` annotation diverges from
-`package.json`. Repos with it: `opentable`, `setlist`, `skylight`, `ioffice`.
-Repos without it are running unguarded.
+### The files that carry the version
 
-Prefer a single `src/version.ts` over scattering the constant. Repos that did
-this (`booli`, `etix`, `easytable`, `setlist`) don't have a "version appears in
-SEVEN places" list to keep accurate — and the ones that do have miscounted
-their own lists more than once.
+Every fleet MCP carries the same version in these places, and all of them must
+match `package.json`:
+
+- `package.json` `version`: release-please's own file. `package-lock.json`
+  follows it on the release PR.
+- `.release-please-manifest.json` `["."]`: release-please's record of the last
+  release. Never edit it except to seed a new repo at `0.0.0`.
+- `manifest.json` `$.version` (the `.mcpb`)
+- `server.json` `$.version` (the MCP Registry)
+- `server.json` `$.packages[*].version`
+- `.claude-plugin/plugin.json` `$.version`
+- `.claude-plugin/marketplace.json` `$.plugins[*].version`
+- `.claude-plugin/marketplace.json` `$.metadata.version`
+- `src/version.ts`: `export const VERSION = '…'; // x-release-please-version`,
+  the server's self-reported version.
+
+The JSON entries are exactly the `extra-files` that
+`templates/release-please-config.json` renders for `release_config: mcp`.
+`scripts/rollout.sh` appends the repo's plain files that carry the marker from
+`fleet.json`'s `version_files` (comma-separated, usually just
+`src/version.ts`; a few older repos still name `src/index.ts`). A repo with a
+version somewhere else, such as a second marker line in `src/`, names only that
+extra in its own `CLAUDE.md`. `ioffice-mcp` once found
+`.claude-plugin/marketplace.json` `plugins[].source.version` lagging a full
+minor version because nothing registered it; a repo that sets that field has to
+register it too.
+
+**Register every one in `release-please-config.json`'s `extra-files`, and tag a
+non-JSON line with `// x-release-please-version`.** An unregistered file
+drifts silently, because release-please trusts its own bump logic.
+
+**Keep the version in one `src/version.ts`** and import it everywhere it is
+needed. That gives one marker line and one `extra-files` entry. A repo that
+scatters the constant (`index.ts` plus a `SERVER_VERSION` in `auth.ts`)
+ends up keeping a "version appears in SEVEN places" list in its `CLAUDE.md`,
+and those lists have been miscounted more than once. The list above replaces
+them.
+
+**Keep the marker string off every other line.** `versionSyncTest` reads every
+line containing `x-release-please-version`. Prose that quotes the marker
+belongs nowhere near a version literal.
+
+### The version drift guard
+
+`versionSyncTest` from `@chrischall/mcp-utils/test` fails CI when a line
+carrying the `x-release-please-version` marker in `src/` disagrees with
+`package.json`. Most of the fleet runs it as `tests/version-sync.test.ts`: 69
+MCP repos on 2026-12-05, counted with `grep -rl versionSyncTest
+--exclude-dir=node_modules */tests` across the clones. A repo without it is
+running unguarded; adopt it rather than hand-rolling a walker (etix,
+getyourguide, ofw, redfin, workday and workvivo each carried a 55-line copy,
+and redfin's already behaved differently).
+
+`versionSyncTest` covers only the `src/` markers. `checkReleaseFiles` from the
+same `/test` entry point, new in the mcp-utils release after 3.12.0, covers
+the JSON files: each one equals `package.json`, each is registered in
+`extra-files`, `.release-please-manifest.json` agrees, and an
+`initial-version`, when set, is `0.1.0`. Pass `versionFiles: ['src/version.ts']`
+to also require the `src/` file's registration.
 
 ## Bundling and the `.mcpb`
 
@@ -670,3 +752,69 @@ Some cheap techniques worth knowing:
   `x-token`/`x-refresh-token`.
 - Apollo's `@rest` directive is client-side; POSTing such a document to
   `/graphql` fails with `UnknownDirective 'rest'` (`onehome`).
+
+## Shared CI, release and deploy building blocks
+
+The 2026-12 centralization moved the copy-pasted CI, release and deploy steps
+of the app and library repos into this repo. Inputs, defaults and examples are
+in `README.md`; this section gives the rule each one sets, so a repo adopts the
+shared piece instead of keeping or re-growing its own copy.
+
+**Report `ci-gated` with `report-ci-gated`, never a hand-written reporter.** A
+bespoke CI job (`ci: custom`, gradle, swift) starts with `arm-gate` and ends
+with `report-ci-gated` under `if: always()`. The ~35-line reporters it
+replaced disagreed about a cancelled run. The rule now lives in one place: a
+cancelled run posts `error`, which blocks the merge exactly as `failure` does.
+
+**Apple signing on the shared self-hosted Mac goes through the four Apple
+actions.** That Mac is one non-ephemeral runner shared by every Apple job, so
+any keychain or provisioning profile a job leaves behind breaks the next
+job. Use them in this order:
+
+1. `apple-build-number`: `run_number*100 + run_attempt`.
+2. `apple-signing`: a keychain scoped to the job, with `.p12`s imported `-T`
+   for named tools (never `-A`), profiles installed by UUID, and the ASC key as
+   a `.p8` local to the job.
+3. `asc-upload`: TestFlight upload, `group: internal` for every internal group.
+4. `apple-signing-cleanup`: the job's **last** step, under `if: always()`. A
+   composite action has no post step, so skipping it leaks the keychain.
+
+Secrets reach these actions through env vars that the inputs *name*. A
+composite action has no `secrets` context, so map them on the step's `env:`.
+
+**Google Play releases go through `play-deploy`.** It signs, resolves the
+versionCode, refuses an unsigned bundle, uploads the `.aab` as an artifact
+*before* publishing (the bootstrap route while Play still refuses API uploads),
+publishes, and deletes every signing file. Keep each repo on the
+`version-code-scheme` it already uses. Play rejects a versionCode at or below
+one it has seen, so switching schemes can strand a repo's releases.
+
+**Fly deploys call `reusable-fly-deploy.yml`, and opt in to the hardening the
+hand-rolled deploys had.** That means `rollback-on-failure` (redeploy the
+captured image when the health probe fails), `shared-builder-repos` (wait, via
+`fly-builder-wait`, while another repo's build holds the shared Fly builder),
+and `failure-issue` (a `deploy-failed` issue that the next success closes, via
+`deploy-failure-issue`). A deploy that is not a Fly deploy gets the same issue
+from `reusable-deploy-failure-issue.yml`. Don't rename the `Fly build and
+deploy` step: `fly-builder-wait` finds another repo's in-progress build by
+that step-name prefix.
+
+**`fleet.json` modes for repos that aren't MCP servers.** `ci: swift` renders
+a gated SwiftPM build, test and lint for the `swift-*-automation` packages on
+the shared Mac. `release: library` renders release-please plus a publish job
+that only publishes to npm (mcp-utils, opencode-copilot-plugin). That job
+calls `mcp-publish` with `test-command` (the library's suite runs before
+anything is published) and `wait-for-npm: "true"` (fail the release if npm
+never serves the version, because no later step would notice). fetchproxy and
+mcp-host stay `release: custom`; `README.md` says why.
+
+**The `.mcpb` is packed from an allowlist.** See
+[Bundling and the `.mcpb`](#bundling-and-the-mcpb). With no `.mcpbignore`,
+`mcp-publish` stages only the files the manifest names, plus whatever
+`mcpb-include` declares. Deleting `.mcpbignore` switches a repo over.
+
+**Action pins follow one policy, `scripts/pin-policy.sh`.** Third-party
+actions ride an exact release tag, `chrischall/workflows` rides `@main`, and
+nothing is pinned to a commit SHA, first-party included. This repo's CI
+enforces it here, and the daily fleet-drift sweep audits every fleet repo
+against the same script into its own marker issue (report-only).
