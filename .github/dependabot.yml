@@ -33,6 +33,8 @@ updates:
       - /.github/actions/arm-gate
       - /.github/actions/asc-upload
       - /.github/actions/credit-contributors
+      - /.github/actions/deploy-failure-issue
+      - /.github/actions/fly-builder-wait
       - /.github/actions/fork-ci-status
       - /.github/actions/install-mcp-publisher
       - /.github/actions/mcp-publish

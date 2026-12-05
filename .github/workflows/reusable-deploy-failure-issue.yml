@@ -1,0 +1,137 @@
+name: Reusable deploy-failure issue
+
+# Opens (or comments on) one `deploy-failed` issue per deploy workflow when it
+# fails, and closes it on that deploy's next success. A failed deploy usually
+# leaves the previous version serving, so the release still tags, everything
+# else stays green, and the operator learns from a user; an issue notifies.
+#
+# The logic is the deploy-failure-issue composite action, so a deploy job can
+# also report in-line as its last step (reusable-fly-deploy.yml does, behind
+# `failure-issue: true`). This wrapper is for a job of its own — the shape
+# mcp-host and mcp-host-app used, whose in-repo copies had diverged.
+#
+# HOW TO CALL IT — after a deploy job, on failure:
+#
+#   deploy-failed:
+#     needs: deploy-backend
+#     if: failure()
+#     uses: chrischall/workflows/.github/workflows/reusable-deploy-failure-issue.yml@main
+#     with:
+#       workflow: deploy-backend   # NOT github.workflow: on a release that is release-please
+#       ref: ${{ needs.release-please.outputs.tag_name }}
+#     permissions:
+#       issues: write
+#       actions: read
+#
+# or from a `workflow_run` listener (reports AND closes on success):
+#
+#   on:
+#     workflow_run:
+#       workflows: [deploy-testflight, deploy-play]
+#       types: [completed]
+#   jobs:
+#     report:
+#       uses: chrischall/workflows/.github/workflows/reusable-deploy-failure-issue.yml@main
+#       with:
+#         workflow: ${{ github.event.workflow_run.name }}
+#         conclusion: ${{ github.event.workflow_run.conclusion }}
+#         ref: ${{ github.event.workflow_run.head_branch }}
+#         sha: ${{ github.event.workflow_run.head_sha }}
+#         run-id: ${{ github.event.workflow_run.id }}
+#         run-attempt: ${{ github.event.workflow_run.run_attempt }}
+#         run-url: ${{ github.event.workflow_run.html_url }}
+#       permissions:
+#         issues: write
+#         actions: read
+#
+# Skip dry runs in the caller's `if:` — a dry run's success must not close a
+# real failure's issue.
+
+on:
+  workflow_call:
+    inputs:
+      workflow:
+        description: >-
+          Name of the deploy being reported; keys the issue. Passed in rather
+          than read from `github.workflow`, which names the TOP-level workflow.
+        type: string
+        required: true
+      ref:
+        description: The ref being deployed. Default the caller's ref.
+        type: string
+        required: false
+        default: ""
+      sha:
+        description: The commit being deployed. Optional.
+        type: string
+        required: false
+        default: ""
+      conclusion:
+        description: >-
+          success closes the open issue; failure, timed_out or startup_failure
+          report; anything else does nothing.
+        type: string
+        required: false
+        default: failure
+      run-id:
+        description: The run reported on. Empty means this run.
+        type: string
+        required: false
+        default: ""
+      run-attempt:
+        description: That run's attempt. Empty means this run's.
+        type: string
+        required: false
+        default: ""
+      run-url:
+        description: Link to that run. Empty means this run.
+        type: string
+        required: false
+        default: ""
+      details:
+        description: Extra markdown under the failing steps.
+        type: string
+        required: false
+        default: ""
+      footer:
+        description: Markdown replacing the default closing paragraph.
+        type: string
+        required: false
+        default: ""
+      failed-log-lines:
+        description: Quote the last N lines of the failed steps' log (0 = none).
+        type: number
+        required: false
+        default: 0
+      close-on-success:
+        description: Close the open issue on a success conclusion.
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      # Naming the failing step reads this run's jobs; guarded, so the issue
+      # still opens without it.
+      actions: read
+    steps:
+      - uses: chrischall/workflows/.github/actions/deploy-failure-issue@main
+        with:
+          workflow: ${{ inputs.workflow }}
+          ref: ${{ inputs.ref || github.ref_name }}
+          sha: ${{ inputs.sha }}
+          conclusion: ${{ inputs.conclusion }}
+          run-id: ${{ inputs.run-id || github.run_id }}
+          run-attempt: ${{ inputs.run-attempt || github.run_attempt }}
+          run-url: ${{ inputs.run-url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+          details: ${{ inputs.details }}
+          footer: ${{ inputs.footer }}
+          failed-log-lines: ${{ inputs.failed-log-lines }}
+          close-on-success: ${{ inputs.close-on-success }}

@@ -148,7 +148,9 @@ while IFS=$'\t' read -r file name color; do
     bad "G: $name in $file" "created as #$color, labels.json says #$want — which colour a repo gets depends on whether the workflow or the rollout reached it first"
   fi
 done < <(
-  for f in "$HERE"/.github/workflows/*.yml; do
+  # Composite actions keep their bash in sibling .sh files (deploy-failure-issue
+  # creates `deploy-failed`), so those are second definitions too.
+  for f in "$HERE"/.github/workflows/*.yml "$HERE"/.github/actions/*/*.sh; do
     # Join backslash continuations, then pull name and colour from the whole
     # invocation rather than from one physical line.
     sed -e ':a' -e '/\\$/{N;s/\\\n[[:space:]]*/ /;ba' -e '}' "$f" \

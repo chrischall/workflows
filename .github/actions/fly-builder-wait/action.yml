@@ -1,0 +1,66 @@
+name: Wait for a shared Fly builder
+description: >
+  Hold a Fly build while ANOTHER repo's build is on the remote builder this
+  repo shares, so two native-image compiles never collide on it (the second
+  push hangs and flyctl fails with an h2c 500). GitHub concurrency groups
+  cannot span repositories; this is the cross-repo queue.
+
+    - name: Wait for the shared Fly builder
+      continue-on-error: true
+      timeout-minutes: 35
+      uses: chrischall/workflows/.github/actions/fly-builder-wait@main
+      with:
+        repos: nullnet-app/curtaincall
+        token: ${{ secrets.NULLNET_RELEASE_PAT }}
+
+  Never blocks a release: it waits at most `max-wait-seconds` and FAILS OPEN
+  (a warning, then proceed) on no token or any API error. Keep the step
+  `continue-on-error` with a timeout so even a hung call cannot stop a deploy.
+
+  The other repo's build is recognised by a step whose name starts with one of
+  `build-step-prefixes` — reusable-fly-deploy.yml's build step is named "Fly
+  build and deploy", the hand-rolled allotmint/curtaincall deploys' "Build +
+  push native image…"; both are in the default.
+
+inputs:
+  repos:
+    description: Other owner/repo(s) sharing the builder, space- or comma-separated. Empty proceeds at once.
+    required: false
+    default: ""
+  token:
+    description: >-
+      Token that can read those repos' Actions runs. The job's GITHUB_TOKEN
+      cannot see another private repo; pass the org's release PAT.
+    required: false
+    default: ""
+  workflows:
+    description: Workflow files in those repos whose runs may build on the builder.
+    required: false
+    default: deploy-backend.yml deploy-backend-dev.yml release-please.yml
+  build-step-prefixes:
+    description: "`|`-separated step-name prefixes that mean a build is running."
+    required: false
+    default: Build + push native image|Fly build
+  max-wait-seconds:
+    description: Give up waiting (with a warning) after this long.
+    required: false
+    default: "1800"
+  poll-seconds:
+    description: Seconds between checks.
+    required: false
+    default: "30"
+
+runs:
+  using: composite
+  steps:
+    - name: Wait for other repos' builds on the shared Fly builder
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        SHARED_BUILDER_REPOS: ${{ inputs.repos }}
+        SHARED_BUILDER_WORKFLOWS: ${{ inputs.workflows }}
+        BUILD_STEP_PREFIXES: ${{ inputs.build-step-prefixes }}
+        MAX_WAIT_SECONDS: ${{ inputs.max-wait-seconds }}
+        POLL_SECONDS: ${{ inputs.poll-seconds }}
+        OWN_RUN_ID: ${{ github.run_id }}
+      run: bash "$GITHUB_ACTION_PATH/wait-for-fly-builder.sh"
