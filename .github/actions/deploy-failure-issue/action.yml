@@ -11,7 +11,11 @@ description: >
       uses: chrischall/workflows/.github/actions/deploy-failure-issue@main
       with:
         workflow: deploy-backend
-        ref: ${{ github.ref_name }}
+        ref: <github.ref_name>
+
+  A <name> value above stands for that expression in the usual dollar-brace
+  wrapper: an action's description cannot carry one literally, since GitHub
+  evaluates it when it loads the action and fails every caller's job.
 
   The job needs `permissions: issues: write` (and `actions: read` to name the
   failing step; without it the issue still opens and says so). Uses the job's

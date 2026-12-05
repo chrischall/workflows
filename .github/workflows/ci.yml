@@ -124,6 +124,12 @@ jobs:
         # must name an exact version (fleet-audit#285).
         run: bash scripts/action-pins.test.sh
 
+      - name: action metadata carries no expressions
+        # GitHub evaluates an expression in an action's name or description when
+        # it loads the action, so one there fails every caller's job before its
+        # first step. #404's usage examples broke ci-gated across the fleet.
+        run: bash scripts/action-metadata.test.sh
+
       - name: fleet action-pin audit unit tests
         # scripts/pin-policy.sh is the classifier action-pins.test.sh sources
         # AND the daily fleet-drift sweep runs against every fleet repo. Its
