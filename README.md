@@ -11,6 +11,7 @@ Reusable GitHub Actions workflows and composite actions for the fleet
 | `.github/workflows/reusable-mcp-ci.yml` | reusable workflow | node repos |
 | `.github/workflows/reusable-cloudflare-deploy.yml` | reusable workflow | web repos (OpenNext → Cloudflare Workers) |
 | `.github/workflows/reusable-fly-deploy.yml` | reusable workflow | repos with a Fly.io backend |
+| `.github/workflows/reusable-deploy-failure-issue.yml` | reusable workflow | any deploy that should file a `deploy-failed` issue when it goes red |
 | `.github/workflows/reusable-dependabot-lockfix.yml` | reusable workflow | repos with derived lockfiles dependabot can't refresh |
 | `.github/workflows/reusable-release-please.yml` | reusable workflow | MCP repos by default (via `templates/release-please-reusable.yml`; `reusable_release: ""` opts out) |
 | `.github/actions/arm-gate` | composite action | bespoke-CI repos (gradle, swift), and `reusable-mcp-ci.yml`'s gate job |
@@ -23,6 +24,7 @@ Reusable GitHub Actions workflows and composite actions for the fleet
 | `.github/actions/mcp-publish` | composite action | MCP publishers |
 | `.github/actions/install-mcp-publisher` | composite action | via mcp-publish |
 | `.github/actions/apple-signing`, `apple-signing-cleanup`, `asc-upload`, `apple-build-number` | composite actions | Apple deploy jobs on the shared self-hosted Mac (see [Apple signing actions](#apple-signing-actions)) |
+| `.github/actions/deploy-failure-issue`, `fly-builder-wait` | composite actions | `reusable-fly-deploy.yml` and hand-rolled deploys (see [Deploy hardening](#deploy-hardening)) |
 | `.github/workflows/fleet-catalog.yml` | this repo's own nightly schedule | none — builds `catalog.json` from each public fleet repo's `mint.yaml`, or each `packages/*/mint.yaml` of a monorepo (`scripts/build-fleet-catalog.py`, kinds in `catalog-kinds.json`) and publishes it to https://chrischall.github.io/workflows/catalog.json, mcp-host's `FLEET_CATALOG_URL` |
 
 The pipeline contract: non-release PR → auto-review emits a mandatory
@@ -332,6 +334,45 @@ against the new backend should `needs: deploy-runner`.
 
 It exists because hand-deployed services drift: one hosted MCP server had
 drifted far enough to keep serving a tool schema its repo had already replaced.
+
+#### Deploy hardening
+
+`reusable-fly-deploy.yml` also carries, **all opt-in and off by default**, what
+the hand-rolled allotmint, curtaincall and mcp-host deploys had and it lacked:
+
+| input | what it does |
+| --- | --- |
+| `rollback-on-failure` | captures the live image first and redeploys it if the health probe fails or is cancelled mid-probe. A failed build or deploy step never rolls back. Tune the probe with `health-attempts`, `health-interval-seconds`, `health-consecutive`. |
+| `shared-builder-repos` (+ secret `BUILDER_WAIT_TOKEN`) | waits, via the `fly-builder-wait` action, while another repo's build is on the Fly builder this repo shares. Fails open and is capped at 30 min, so it can delay a release but never stop one. |
+| `failure-issue` | opens or comments on a `deploy-failed` issue on failure and closes it on the next success, via the `deploy-failure-issue` action. Keyed on `failure-issue-workflow`. |
+| `create-app`, `app`, `flyctl-version`, `deploy-timeout-minutes` | first-deploy `apps create`, an explicit app name, a pinned flyctl, and a step cap so a stalled build fails (and is reported) instead of being cancelled by the job timeout. |
+
+The file has **no top-level `permissions:`** on purpose. A called workflow that
+requests a scope its caller did not grant fails at startup, even in a job that
+would be skipped. Requesting `issues: write` would break every
+`contents: read` caller, the rollout fragment included. The deploy job pins
+itself to `contents: read`. The failure-issue job requests nothing, so a caller
+that sets `failure-issue: true` grants `issues: write` (and `actions: read`, to
+name the failing step) on its calling job.
+
+The build step is named `Fly build and deploy` because `fly-builder-wait`
+recognises another repo's in-progress build by step-name prefix (`Fly build` or
+the hand-rolled deploys' `Build + push native image`). Renaming it silently
+removes the deploy from the cross-repo queue.
+
+`reusable-deploy-failure-issue.yml` wraps the same action as a job of its own,
+for a deploy that is not a Fly deploy. Call it with `if: failure()` after the
+deploy job, or from a `workflow_run` listener that passes the triggering run's
+`conclusion`, `run-id`, `run-attempt`, `run-url` and `head_branch`. The issue
+is keyed on `<!-- deploy-failed:<workflow> -->` in its body, not on its title,
+so each deploy keeps one thread and repeats comment on it. It is opened with
+the job's `GITHUB_TOKEN`, so the author is github-actions and the owner is
+notified. An issue opened with the owner's own PAT notifies nobody. This
+reconciles mcp-host's and mcp-host-app's diverged in-repo copies: mcp-host-app's
+close-on-success is the default (`close-on-success: false` keeps mcp-host's
+close-by-hand). Its repo-specific log summariser becomes `failed-log-lines: N`
+or the caller's own `details`. `scripts/deploy-actions.test.sh` runs both
+actions' scripts against a stub `gh` and pins the reusable's wiring.
 
 `reusable-dependabot-lockfix.yml` regenerates derived lockfiles on dependabot
 PRs and pushes them back with the release PAT (so CI retriggers), for bumps

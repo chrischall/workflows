@@ -255,6 +255,16 @@ jobs:
         # stub `security` and `asc` and pin that hygiene.
         run: bash scripts/apple-actions.test.sh
 
+      - name: Deploy actions + reusable Fly deploy unit tests
+        # deploy-failure-issue and fly-builder-wait fail quietly: a reporter
+        # that dedupes on the wrong key or closes on a dry run, a builder wait
+        # that fails closed (blocks a release) or never sees the other repo's
+        # build (two native compiles collide). Runs the shipped scripts against
+        # stub `gh`, and pins reusable-fly-deploy.yml's opt-in wiring —
+        # including that it never REQUESTS issues: write, which would
+        # startup-fail every contents: read caller.
+        run: bash scripts/deploy-actions.test.sh
+
       - name: rollout.sh unit tests
         # --check is what the daily drift sweep runs, and its failure mode is
         # silent under-reporting rather than a crash — nothing downstream would
