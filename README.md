@@ -1,7 +1,8 @@
 # workflows
 
 Reusable GitHub Actions workflows and composite actions for the fleet
-(33 chrischall repos + 6 nullnet-app repos). Consumers reference `@main`.
+(every repo in `fleet.json`; `jq '.repos|length' fleet.json` is the count).
+Consumers reference `@main`.
 
 | Component | Kind | Consumers |
 |---|---|---|
@@ -17,11 +18,13 @@ Reusable GitHub Actions workflows and composite actions for the fleet
 | `.github/actions/arm-gate` | composite action | bespoke-CI repos (gradle, swift), and `reusable-mcp-ci.yml`'s gate job |
 | `.github/actions/report-ci-gated` | composite action | the last step of the same bespoke CI jobs, and `reusable-mcp-ci.yml`'s `ci` job |
 | `templates/ci-gradle.yml` | starter template | Gradle/KMP repos |
+| `templates/ci-swift.yml` | stub template | renders `ci.yml` for SwiftPM repos with `ci: swift` (the `swift-*-automation` packages) |
+| `templates/release-please-library.yml` | stub template | renders `release-please.yml` for npm libraries with `release: library` (mcp-utils, opencode-copilot-plugin) |
 | `templates/dependabot-lockfix-{npm,gradle,gradle-verify}.yml` | stub templates | repos with `lockfix` set in `fleet.json` |
 | `templates/dependabot-{npm,gradle,swift,uv,actions}.yml` | repo-config template | renders `.github/dependabot.yml`; ecosystem picked by `dependabot` in `fleet.json` |
 | `templates/release-please-config.json` | repo-config template | renders `release-please-config.json`; repos with `release_config: mcp` |
 | `templates/release-notes.yml` | repo-config template | renders `.github/release.yml`; all repos unless `release_notes: none` |
-| `.github/actions/mcp-publish` | composite action | MCP publishers |
+| `.github/actions/mcp-publish` | composite action | MCP publishers, and npm libraries via `templates/release-please-library.yml` |
 | `.github/actions/install-mcp-publisher` | composite action | via mcp-publish |
 | `.github/actions/apple-signing`, `apple-signing-cleanup`, `asc-upload`, `apple-build-number` | composite actions | Apple deploy jobs on the shared self-hosted Mac (see [Apple signing actions](#apple-signing-actions)) |
 | `.github/actions/deploy-failure-issue`, `fly-builder-wait` | composite actions | `reusable-fly-deploy.yml` and hand-rolled deploys (see [Deploy hardening](#deploy-hardening)) |
@@ -78,8 +81,12 @@ auto-merge on, squash-only, delete branch on merge); flip both together.
 that standard without changing anything — each gap is a silent failure mode,
 so run it after bootstrapping a repo and whenever a merge happens that the
 pipeline should have held. It also checks delete-branch-on-merge on the
-owners' repos that `fleet.json` omits (mcp-host-app, this repo), where merged
-branches otherwise pile up unnoticed.
+owners' repos that `fleet.json` omits (this repo, a few private tools), where
+merged branches otherwise pile up unnoticed. A listed repo with
+`ruleset_audit: "branch-cleanup"` is held to that same branch-cleanup-only
+check and refused by `--execute`: mcp-host-app is listed that way, so its stubs
+are under the drift sweep while its audit stays what it was when it was
+deliberately left out of `fleet.json`.
 Status mode also suppresses the duplicate CI run a non-arming label would
 trigger on an already-armed PR (#12) — unsafe to suppress in fail mode, where
 a green skip would overwrite a legitimately red check on the same SHA.
@@ -653,6 +660,38 @@ left `apple-swift-mcp` and the three `swift-*-automation` packages on
 (fleet-audit#360, #640). A wrong value here is invisible: the config is valid
 and dependabot simply watches nothing.
 
+**`ci` and `release` modes.** `ci`: `standard` renders `ci.yml` (the
+`reusable-mcp-ci.yml` stub, with `build_command`/`test_command`) and
+`ci-fork-status.yml`; `swift` renders `ci.yml` from `templates/ci-swift.yml`, a
+gated SwiftPM build/test/lint on the shared self-hosted Mac that skips fork PRs
+outright (so no `ci-fork-status.yml`), tuned by `swift_timeout` and
+`swift_lint_command` (empty drops the lint step); `custom` renders no CI stub
+and `none` means the repo has no gated CI at all, which `update-ruleset.sh`
+reads as "require no `ci-gated` status" — so a repo whose CI is ungated
+(nullnet's `check.yml`) stays `none`, because `custom` would require a status
+nothing posts. `release`: `mcp` renders the MCP release stub (`mcp-publish`
+with skill/.mcpb/registry/ClawHub); `library` renders
+`templates/release-please-library.yml`, the same reusable release-please plus
+an npm-only `mcp-publish` publish job that runs `test_command`, waits until npm
+serves what it published (`wait-for-npm`, fatal there) and is bound to main,
+with `publish_environment` naming the GitHub environment when the package's npm
+Trusted Publisher requires one; `custom` and `none` render nothing (`custom`
+when the repo keeps a hand-written release workflow). An unknown value of
+either is a hard error.
+
+Two npm publishers stay `release: custom` on purpose. **fetchproxy** publishes
+five `@fetchproxy/*` workspaces in dependency order with `npm ci
+--ignore-scripts` behind the `npm-publish` environment, rewrites cross-package
+caret ranges on every release PR (`sync-cross-deps`), and ships release
+candidates to the `next` dist-tag from a separate dispatch workflow; the
+library stub covers none of that, and `mcp-publish` publishes workspaces in
+`npm query` order with scripts on. **mcp-host** publishes only `packages/cli`
+without installing anything (the composite always runs a root `npm ci` + build
+beside the OIDC identity) and sequences two deploys in the same workflow.
+mcp-utils stays `ci: custom`: it depends on the MCP server SDK and ships two
+non-server bins, which the standard CI's confirm-gate and fs-confinement lints
+reject as an ambiguous server bin.
+
 `fleet.json` keys: `lockfix` (`npm`|`gradle`|`gradle-verify`, or empty; see
 the lockfix section above), `lockfix_gradle_tasks` (`gradle-verify` only),
 `dependabot` (`npm`|`gradle`|`swift`|`uv`|`actions`|`none`),
@@ -662,9 +701,11 @@ fragment name, see below), `dependabot_extra`
 `dependabot_extra_ignore` (comma-separated `<ecosystem>:<fragment>`, see
 below), `release_config`
 (`mcp`|`none`), `release_notes` (`on`|`none`), `package_name`, `release_type`,
-`version_files` (comma-separated), and the optional release-please keys
+`version_files` (comma-separated), the optional release-please keys
 `bump_minor_pre_major`, `initial_version`, `include_v_in_tag`,
-`include_component_in_tag`.
+`include_component_in_tag`, `swift_timeout` and `swift_lint_command` (`ci:
+swift`), `publish_environment` (`release: library`), and `ruleset_audit`
+(empty or `branch-cleanup`; read by `update-ruleset.sh` only).
 
 **An empty optional release-please key means the key is ABSENT from the
 rendered config, not defaulted.** That distinction is load-bearing:

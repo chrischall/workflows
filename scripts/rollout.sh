@@ -203,6 +203,9 @@ render() { # render <template> <repo-relative dest>
       -e "s|__PACKAGE_NAME__|$(sed_escape "$PACKAGE_NAME")|g" \
       -e "s|__RELEASE_TYPE__|$(sed_escape "$RELEASE_TYPE")|g" \
       -e "s|__LOCKFIX_GRADLE_TASKS__|$(sed_escape "$LOCKFIX_GRADLE_TASKS")|g" \
+      -e "s|__SWIFT_TIMEOUT__|$(sed_escape "$SWIFT_TIMEOUT")|g" \
+      -e "s|__SWIFT_LINT_COMMAND__|$(sed_escape "$SWIFT_LINT_COMMAND")|g" \
+      -e "s|__PUBLISH_ENVIRONMENT__|$(sed_escape "$PUBLISH_ENVIRONMENT")|g" \
       "$HERE/templates/$1" > "$dest"
   # An unset skill_path renders `skill-path:` with no value. That is harmless
   # (the action treats unset and empty identically) but it is a meaningless
@@ -255,6 +258,20 @@ render() { # render <template> <repo-relative dest>
     sed -i.bak -e '/^  # A manual gate, for when the automatic one/,/^  workflow_dispatch:$/d' \
                "$dest" && rm -f "$dest.bak"
   fi
+  # An empty swift_lint_command drops the whole lint step rather than
+  # rendering `run:` with nothing after it (a step GitHub rejects). Same
+  # guarded-range shape as above: the range closes on the value line matching
+  # EMPTY only, so it can only ever run when the value is empty.
+  if [ "$1" = "ci-swift.yml" ] && [ -z "$SWIFT_LINT_COMMAND" ]; then
+    sed -i.bak -e '/^      - name: SwiftFormat lint$/,/^        run:[[:space:]]*$/d' \
+               "$dest" && rm -f "$dest.bak"
+  fi
+  # No publish_environment: no `environment:` line at all. A bare one is an
+  # explicit null, and the npm Trusted Publisher of a repo that names no
+  # environment must not be handed one.
+  if [ "$1" = "release-please-library.yml" ] && [ -z "$PUBLISH_ENVIRONMENT" ]; then
+    sed -i.bak -e '/^    environment:[[:space:]]*$/d' "$dest" && rm -f "$dest.bak"
+  fi
 }
 
 # Repos that pin a skill MUST record it here — regenerating without it silently
@@ -292,6 +309,30 @@ esac
 # because it decides two things — which template renders, and what the PR body
 # says it did — and those must not read the key twice and disagree.
 REUSABLE_RELEASE="$(cfg reusable_release)"
+# `ci: swift` — the gated SwiftPM CI on the shared self-hosted Mac
+# (templates/ci-swift.yml). Read by that template only.
+SWIFT_TIMEOUT="$(cfg swift_timeout)"
+SWIFT_LINT_COMMAND="$(cfg swift_lint_command)"
+# `release: library` — the GitHub environment the publish job runs in, when
+# the package's npm Trusted Publisher names one (it must match exactly, or
+# OIDC is refused). Empty renders no `environment:` line.
+PUBLISH_ENVIRONMENT="$(cfg publish_environment)"
+
+# Every mode check below is an equality test, so an unknown value used to
+# render NOTHING for that slot — and --check then called a repo holding a
+# hand-written ci.yml or release-please.yml perfectly in sync. A typo is a
+# hard error instead.
+case "$CI_MODE" in
+  standard|swift|custom|none) ;;
+  *) echo "::error::$REPO: ci '$CI_MODE' must be standard, swift, custom or none"; exit 1 ;;
+esac
+case "$RELEASE_MODE" in
+  mcp|library|custom|none) ;;
+  *) echo "::error::$REPO: release '$RELEASE_MODE' must be mcp, library, custom or none"; exit 1 ;;
+esac
+if [ "$RELEASE_MODE" = "library" ] && [ -n "$FLY_DIR" ]; then
+  echo "::error::$REPO: fly_dir is set but release is library — the Fly deploy job is appended to the mcp release stub only, so nothing would deploy it"; exit 1
+fi
 
 STAGE="$WORK/stage"; mkdir -p "$STAGE"
 WF=".github/workflows"
@@ -304,6 +345,11 @@ render claude.yml "$WF/claude.yml"
 # alongside ci.yml and only in standard CI mode: it triggers on the "CI"
 # workflow by name, so it is meaningless where that stub is not installed.
 [ "$CI_MODE" = "standard" ] && render ci-fork-status.yml "$WF/ci-fork-status.yml"
+# Swift: the job skips fork PRs outright (their code never runs on the shared
+# self-hosted Mac), so there is no fork run for ci-fork-status to report.
+[ "$CI_MODE" = "swift" ] && render ci-swift.yml "$WF/ci.yml"
+# An npm library: the release stub with mcp-publish's MCP-only artifacts off.
+[ "$RELEASE_MODE" = "library" ] && render release-please-library.yml "$WF/release-please.yml"
 if [ "$RELEASE_MODE" = "mcp" ]; then
   # `reusable_release` renders the stub that calls reusable-release-please.yml
   # and carries the `republish_tag` escape hatch (#283). A separate template
@@ -609,6 +655,8 @@ pr_body() {
     echo "- pr-auto-review: reusable (forced verdict + fail-loud + pass/warn arming (forks: pass only))"
     echo "- auto-merge: reusable (dependabot + ready-to-merge label arms)"
     [ "$CI_MODE" = "standard" ] && echo "- ci: reusable node CI (deferred gate) — required check becomes \`ci / ci\`"
+    [ "$CI_MODE" = "swift" ] && echo "- ci: rendered SwiftPM CI on the shared self-hosted Mac (deferred gate, \`ci-gated\` status)"
+    [ "$RELEASE_MODE" = "library" ] && echo "- release-please: reusable release-please + npm library publish via mcp-publish (no skill/.mcpb/registry; waits for npm to serve it; OIDC identity preserved)"
     if [ "$RELEASE_MODE" = "mcp" ] && [ -n "$REUSABLE_RELEASE" ]; then
       echo "- release-please: reusable release-please (with a \`republish_tag\` dispatch) + publish job kept in the stub (OIDC identity preserved)"
     elif [ "$RELEASE_MODE" = "mcp" ]; then
@@ -773,8 +821,8 @@ else
   TITLE="ci: convert to chrischall/workflows reusable pipeline"
 fi
 EXTRAS=""
-[ "$CI_MODE" = "standard" ] && EXTRAS="$EXTRAS/CI"
-[ "$RELEASE_MODE" = "mcp" ] && EXTRAS="$EXTRAS/release"
+case "$CI_MODE" in standard|swift) EXTRAS="$EXTRAS/CI" ;; esac
+case "$RELEASE_MODE" in mcp|library) EXTRAS="$EXTRAS/release" ;; esac
 [ -n "$LOCKFIX" ] && EXTRAS="$EXTRAS/lockfix"
 if [ -n "$ONLY" ]; then
   # $ONLY_PATH, not templates/$ONLY.yml: the stub name is the DESTINATION

@@ -166,7 +166,24 @@ jq '{defaults: .defaults,
               lockfix_gradle_tasks: ":a:build",
               ci: "none", release: "none", package_name: "fake-gvstray"},
              {repo: "FAKE/gvnone", lockfix_gradle_tasks: ":a:build",
-              ci: "none", release: "none", package_name: "fake-gvnone"}]}' \
+              ci: "none", release: "none", package_name: "fake-gvnone"},
+             {repo: "FAKE/lib", release: "library", ci: "none",
+              release_config: "none"},
+             {repo: "FAKE/libenv", release: "library", ci: "none",
+              release_config: "none", publish_environment: "npm-publish",
+              test_command: "npm run typecheck && npm test"},
+             {repo: "FAKE/libbad", release: "library", ci: "none",
+              release_config: "none", fly_dir: "server"},
+             {repo: "FAKE/swc", ci: "swift", release: "none", dependabot: "swift",
+              release_config: "none", swift_timeout: "10"},
+             {repo: "FAKE/swcfmt", ci: "swift", release: "none", dependabot: "swift",
+              release_config: "none", swift_lint_command: "swiftformat . --lint"},
+             {repo: "FAKE/swcnolint", ci: "swift", release: "none", dependabot: "swift",
+              release_config: "none", swift_lint_command: ""},
+             {repo: "FAKE/badci", ci: "gradle", release: "none",
+              release_config: "none"},
+             {repo: "FAKE/badrel", ci: "none", release: "npm",
+              release_config: "none"}]}' \
   "$HERE/fleet.json" > "$ROOT/fleet.json"
 ROLLOUT="$ROOT/scripts/rollout.sh"
 
@@ -1693,6 +1710,170 @@ if bash "$ROLLOUT" FAKE/grpnpm --render "$TMP/grpnpm" --only dependabot >"$OUT" 
 elif grep -q "dependabot_groups" "$OUT"; then
   ok "NN4: dependabot_groups on a template with no groups marker is a hard error"
 else bad "NN4: dependabot_groups on a template with no groups marker is a hard error" "$(head -2 "$OUT")"; fi
+
+# --- OO: `release: library` — an npm library with no skill, .mcpb or registry -
+# mcp-utils, opencode-copilot-plugin (and the shape fetchproxy/mcp-host
+# hand-roll) each carried a near-copy of one publish job: checkout the tag,
+# setup-node, strip always-auth, npm ci/build/test, skip-if-published, publish
+# with provenance — and none of them waited for npm to serve what it accepted.
+# The library stub renders that job once, on mcp-publish with every MCP-only
+# artifact switched off and wait-for-npm on. The job stays in the stub (OIDC).
+LIB="$TMP/lib";       bash "$ROLLOUT" FAKE/lib    --render "$LIB"    >/dev/null 2>"$TMP/lib.err" \
+  || bad "OO: FAKE/lib renders" "$(cat "$TMP/lib.err")"
+LIBENV="$TMP/libenv"; bash "$ROLLOUT" FAKE/libenv --render "$LIBENV" >/dev/null 2>"$TMP/libenv.err" \
+  || bad "OO: FAKE/libenv renders" "$(cat "$TMP/libenv.err")"
+cat > "$TMP/lib-check.rb" <<'RUBY'
+require 'yaml'
+plain_path, env_path, reusable_path, action_path = ARGV
+errs = []
+[[plain_path, nil, 'npm test'], [env_path, 'npm-publish', 'npm run typecheck && npm test']].each do |path, env, test|
+  src  = File.read(path)
+  stub = YAML.load(src)
+  on   = stub['on'] || stub[true]
+  tag  = File.basename(File.dirname(File.dirname(File.dirname(path))))
+  errs << "#{tag}: unrendered placeholder #{src[/__[A-Z_]+__/]}" if src =~ /__[A-Z_]+__/
+  rp = stub.dig('jobs', 'release-please') || {}
+  errs << "#{tag}: release-please job does not call the reusable" unless rp['uses'] == 'chrischall/workflows/.github/workflows/reusable-release-please.yml@main'
+  errs << "#{tag}: republish_tag not forwarded" unless rp.dig('with', 'republish_tag') == '${{ inputs.republish_tag }}'
+  errs << "#{tag}: workflow_dispatch has no republish_tag input" unless on.dig('workflow_dispatch', 'inputs', 'republish_tag')
+  pub = stub.dig('jobs', 'publish') || {}
+  cond = pub['if'].to_s
+  errs << "#{tag}: publish not gated on the resolved publish output (#{cond.inspect})" unless cond.include?("needs.release-please.outputs.publish == 'true'")
+  errs << "#{tag}: publish not bound to main (#{cond.inspect})" unless cond.include?("github.ref == 'refs/heads/main'")
+  errs << "#{tag}: environment #{pub['environment'].inspect}, want #{env.inspect}" unless pub['environment'] == env
+  errs << "#{tag}: renders an empty environment line" if env.nil? && src =~ /^\s*environment:/
+  errs << "#{tag}: publish job lacks id-token: write" unless pub.dig('permissions', 'id-token') == 'write'
+  steps = pub['steps'] || []
+  co = steps.find { |s| s['uses'].to_s.start_with?('actions/checkout') } || {}
+  errs << "#{tag}: checkout ref is not the resolved tag" unless co.dig('with', 'ref') == '${{ needs.release-please.outputs.tag }}'
+  mp = steps.find { |s| s['uses'].to_s.include?('mcp-publish') } || {}
+  w = mp['with'] || {}
+  errs << "#{tag}: mcp-publish version is not the resolved version" unless w['version'] == '${{ needs.release-please.outputs.version }}'
+  errs << "#{tag}: mcp-publish tag-name is not the resolved tag" unless w['tag-name'] == '${{ needs.release-please.outputs.tag }}'
+  %w[publish-skill publish-mcpb publish-registry publish-clawhub].each do |k|
+    errs << "#{tag}: #{k} is #{w[k].inspect}, want \"false\" (a library ships none of it)" unless w[k] == 'false'
+  end
+  errs << "#{tag}: wait-for-npm is #{w['wait-for-npm'].inspect}, want \"true\"" unless w['wait-for-npm'] == 'true'
+  errs << "#{tag}: test-command #{w['test-command'].inspect} != #{test.inspect}" unless w['test-command'] == test
+  errs << "#{tag}: node-version #{w['node-version'].inspect}" unless w['node-version'] == '26'
+  errs << "#{tag}: renders a skill-path" if src =~ /skill-path/
+  stub['jobs'].each { |n, j| (j['steps'] || []).each { |s| errs << "#{tag}: job #{n}: ${{ inside a run: body" if s['run'].to_s.include?('${{') } }
+  reusable = YAML.load_file(reusable_path)
+  declared = ((reusable['on'] || reusable[true]).dig('workflow_call', 'outputs') || {}).keys
+  (src.scan(/needs\.release-please\.outputs\.([A-Za-z_]+)/).flatten.uniq - declared).each { |o| errs << "#{tag}: reads undeclared output #{o}" }
+end
+# Every input the stub passes must exist on mcp-publish, and the two new ones
+# must default to the OLD behaviour: every consumer pins @main, so a default
+# that changed what an MCP repo's release does would ship fleet-wide.
+inputs = YAML.load_file(action_path)['inputs'] || {}
+w = ((YAML.load_file(plain_path).dig('jobs', 'publish', 'steps') || []).find { |s| s['uses'].to_s.include?('mcp-publish') } || {})['with'] || {}
+(w.keys - inputs.keys).each { |k| errs << "stub passes #{k}, which mcp-publish does not declare" }
+errs << "mcp-publish test-command default #{inputs.dig('test-command', 'default').inspect}, want \"\"" unless inputs.dig('test-command', 'default') == ''
+errs << "mcp-publish wait-for-npm default #{inputs.dig('wait-for-npm', 'default').inspect}, want \"false\"" unless inputs.dig('wait-for-npm', 'default') == 'false'
+abort(errs.join("\n")) unless errs.empty?
+RUBY
+if ruby "$TMP/lib-check.rb" "$LIB/.github/workflows/release-please.yml" \
+     "$LIBENV/.github/workflows/release-please.yml" \
+     "$HERE/.github/workflows/reusable-release-please.yml" \
+     "$HERE/.github/actions/mcp-publish/action.yml" 2>"$TMP/lib-check.err"; then
+  ok "OO: library stub publishes the resolved tag through mcp-publish, npm only, tested, waited, bound to main"
+else bad "OO: library stub" "$(cat "$TMP/lib-check.err")"; fi
+
+# A library has no skill to package and no server to deploy beside it: a
+# fly_dir on one is a config nothing would honour, so it fails loudly.
+if bash "$ROLLOUT" FAKE/libbad --render "$TMP/libbad" >"$TMP/libbad.err" 2>&1; then
+  bad "OO: library + fly_dir" "rendered; want a hard error"
+elif grep -q 'fly_dir' "$TMP/libbad.err"; then ok "OO: library + fly_dir is a hard error"
+else bad "OO: library + fly_dir error" "$(cat "$TMP/libbad.err")"; fi
+
+# --check renders through the same branch.
+OUT="$TMP/out.txt"; ERR="$TMP/err.txt"
+GH_FIXTURES="$LIB" bash "$ROLLOUT" FAKE/lib --check > "$OUT" 2> "$ERR"; CODE=$?
+assert_has  OO "OK       FAKE/lib"
+assert_code OO 0
+# Captured first, not piped into `grep -q`: grep exits on its first match, the
+# writer takes SIGPIPE, and pipefail then fails a body that was correct.
+LIB_BODY=$(bash "$ROLLOUT" FAKE/lib --pr-body 2>&1)
+if grep -q 'npm library publish' <<<"$LIB_BODY"; then
+  ok "OO: the PR body names the library release"
+else bad "OO: PR body" "no library line: $LIB_BODY"; fi
+
+# --- PP: `ci: swift` renders the Swift CI stub --------------------------------
+# swift-calendar/mail/notes/photos-automation carried four copies of one gated
+# SwiftPM CI on the shared self-hosted Mac (two byte-identical, two one-line
+# variants). Rendered, with the variants as fleet.json keys: swift_timeout and
+# swift_lint_command (empty drops the lint step).
+SWC="$TMP/swc";           bash "$ROLLOUT" FAKE/swc       --render "$SWC"    >/dev/null 2>"$TMP/swc.err" \
+  || bad "PP: FAKE/swc renders" "$(cat "$TMP/swc.err")"
+SWF="$TMP/swcfmt";        bash "$ROLLOUT" FAKE/swcfmt    --render "$SWF"    >/dev/null 2>"$TMP/swcfmt.err" \
+  || bad "PP: FAKE/swcfmt renders" "$(cat "$TMP/swcfmt.err")"
+SWN="$TMP/swcnolint";     bash "$ROLLOUT" FAKE/swcnolint --render "$SWN"    >/dev/null 2>"$TMP/swcn.err" \
+  || bad "PP: FAKE/swcnolint renders" "$(cat "$TMP/swcn.err")"
+cat > "$TMP/swc-check.rb" <<'RUBY'
+require 'yaml'
+errs = []
+[[ARGV[0], '10', 'swiftformat Sources Tests --lint'],
+ [ARGV[1], '15', 'swiftformat . --lint'],
+ [ARGV[2], '15', nil]].each do |path, timeout, lint|
+  src = File.read(path)
+  tag = File.basename(File.dirname(File.dirname(File.dirname(path))))
+  errs << "#{tag}: unrendered placeholder #{src[/__[A-Z_]+__/]}" if src =~ /__[A-Z_]+__/
+  wf  = YAML.load(src)
+  on  = wf['on'] || wf[true]
+  errs << "#{tag}: name is #{wf['name'].inspect}, want CI" unless wf['name'] == 'CI'
+  errs << "#{tag}: no labeled pull_request trigger" unless (on.dig('pull_request', 'types') || []).include?('labeled')
+  errs << "#{tag}: lost workflow_call (release workflows call ci.yml)" unless on.key?('workflow_call')
+  errs << "#{tag}: permissions #{wf['permissions'].inspect}" unless wf['permissions'] == { 'contents' => 'read', 'statuses' => 'write' }
+  job = wf.dig('jobs', 'ci') || {}
+  errs << "#{tag}: runs-on #{job['runs-on'].inspect}" unless job['runs-on'] == ['self-hosted', 'macOS']
+  errs << "#{tag}: no fork guard (forks must never run on the shared Mac)" unless job['if'].to_s.include?('github.event.pull_request.head.repo.full_name == github.repository')
+  errs << "#{tag}: timeout #{job['timeout-minutes'].inspect}, want #{timeout}" unless job['timeout-minutes'].to_s == timeout
+  steps = job['steps'] || []
+  first = steps.first || {}
+  errs << "#{tag}: arm-gate is not the first step" unless first['uses'].to_s.include?('/arm-gate@') && first['id'] == 'gate' && first.dig('with', 'mode') == 'status'
+  last = steps.last || {}
+  errs << "#{tag}: report-ci-gated is not the last step" unless last['uses'].to_s.include?('/report-ci-gated@')
+  errs << "#{tag}: report step is not always()" unless last['if'] == 'always()'
+  errs << "#{tag}: report step does not pass the gate" unless last.dig('with', 'run') == '${{ steps.gate.outputs.run }}' && last.dig('with', 'gate-outcome') == '${{ steps.gate.outcome }}' && last.dig('with', 'job-status') == '${{ job.status }}'
+  steps[1...-1].each { |s| errs << "#{tag}: step #{(s['name'] || s['uses']).inspect} lacks the run guard" unless s['if'] == "steps.gate.outputs.run == 'true'" }
+  runs = steps.map { |s| s['run'].to_s }
+  errs << "#{tag}: no swift build" unless runs.include?('swift build')
+  errs << "#{tag}: no swift test" unless runs.include?('swift test')
+  errs << "#{tag}: Xcode not selected via DEVELOPER_DIR" unless runs.any? { |r| r.include?('DEVELOPER_DIR=') }
+  lint_steps = steps.select { |s| s['name'].to_s =~ /lint/i }
+  if lint
+    errs << "#{tag}: lint #{lint_steps.map { |s| s['run'] }.inspect}, want #{lint.inspect}" unless lint_steps.size == 1 && lint_steps[0]['run'] == lint
+  else
+    errs << "#{tag}: renders a lint step with no lint command" unless lint_steps.empty?
+  end
+end
+abort(errs.join("\n")) unless errs.empty?
+RUBY
+if ruby "$TMP/swc-check.rb" "$SWC/.github/workflows/ci.yml" "$SWF/.github/workflows/ci.yml" \
+     "$SWN/.github/workflows/ci.yml" 2>"$TMP/swc-check.err"; then
+  ok "PP: Swift CI is gated, self-hosted, fork-guarded, reports last, and honours timeout/lint"
+else bad "PP: Swift CI stub" "$(cat "$TMP/swc-check.err")"; fi
+# Fork PRs skip the job on the self-hosted Mac, so nothing would report their
+# CI: the workflow_run fork reporter belongs to the hosted node CI only.
+[ -e "$SWC/.github/workflows/ci-fork-status.yml" ] \
+  && bad "PP: ci-fork-status" "rendered for a swift repo" \
+  || ok "PP: a swift repo gets no ci-fork-status.yml"
+OUT="$TMP/out.txt"; ERR="$TMP/err.txt"
+GH_FIXTURES="$SWC" bash "$ROLLOUT" FAKE/swc --check > "$OUT" 2> "$ERR"; CODE=$?
+assert_has  PP "OK       FAKE/swc"
+assert_code PP 0
+
+# --- QQ: an unknown ci/release mode is a hard error -------------------------
+# Every mode check is an equality test, so a typo (`ci: gradle`, `release:
+# npm`) used to render NO ci.yml / release-please.yml at all — and --check
+# then reported a repo holding hand-written ones as perfectly in sync.
+for spec in FAKE/badci:ci FAKE/badrel:release; do
+  r="${spec%%:*}"; k="${spec#*:}"
+  if bash "$ROLLOUT" "$r" --render "$TMP/qq-$k" >"$TMP/qq.err" 2>&1; then
+    bad "QQ: unknown $k mode" "$r rendered; want a hard error"
+  elif grep -q "::error::$r: $k '" "$TMP/qq.err"; then ok "QQ: an unknown $k mode is a hard error"
+  else bad "QQ: unknown $k mode error" "$(cat "$TMP/qq.err")"; fi
+done
 
 # --- MM: allotmint opts in to gradle-verify -----------------------------------
 # allotmint is the repo gradle-verify exists for: every Gradle dependabot PR in
