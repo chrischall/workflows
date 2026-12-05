@@ -25,6 +25,7 @@ Reusable GitHub Actions workflows and composite actions for the fleet
 | `.github/actions/install-mcp-publisher` | composite action | via mcp-publish |
 | `.github/actions/apple-signing`, `apple-signing-cleanup`, `asc-upload`, `apple-build-number` | composite actions | Apple deploy jobs on the shared self-hosted Mac (see [Apple signing actions](#apple-signing-actions)) |
 | `.github/actions/deploy-failure-issue`, `fly-builder-wait` | composite actions | `reusable-fly-deploy.yml` and hand-rolled deploys (see [Deploy hardening](#deploy-hardening)) |
+| `.github/actions/play-deploy` | composite action | Google Play deploy jobs (see [Google Play deploy](#google-play-deploy)) |
 | `.github/workflows/fleet-catalog.yml` | this repo's own nightly schedule | none — builds `catalog.json` from each public fleet repo's `mint.yaml`, or each `packages/*/mint.yaml` of a monorepo (`scripts/build-fleet-catalog.py`, kinds in `catalog-kinds.json`) and publishes it to https://chrischall.github.io/workflows/catalog.json, mcp-host's `FLEET_CATALOG_URL` |
 
 The pipeline contract: non-release PR → auto-review emits a mandatory
@@ -549,6 +550,74 @@ runs against stub `security` and `asc`.
           group: internal
       - if: always()
         uses: chrischall/workflows/.github/actions/apple-signing-cleanup@main
+```
+
+### Google Play deploy
+
+`play-deploy` is one composite action for the nullnet apps' `deploy-play.yml`
+(allotmint, curtaincall, encore, mcp-host-app). It decodes the shared upload
+keystore and the Play service account under `$RUNNER_TEMP`, resolves the
+versionCode, runs the bundle task, refuses an unsigned bundle, runs an
+optional `verify-command`, uploads the `.aab` as an artifact **before**
+publishing (Play refuses API uploads until a first bundle goes up by hand, so
+a failed first run's artifact is the bootstrap route), publishes, and removes
+every signing file under `if: always()` as its own last step. Its bash is
+`deploy.sh`, tested by `scripts/play-deploy.test.sh` against a stub
+`./gradlew`.
+
+It is an action, not a reusable workflow, because each repo keeps parts of
+the job that differ: the runner (ubuntu or the self-hosted Mac), the
+`google-play` environment gate and ref guards, JDK / Android SDK setup, and
+tests, which need no secrets and run before it.
+
+- **Secrets** are read from env vars the inputs **name** (defaults
+  `PLAY_UPLOAD_KEYSTORE_JKS_B64`, `PLAY_UPLOAD_KEYSTORE_PASSWORD`,
+  `PLAY_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON_B64`; alias
+  `encore-upload`). Map them on the step's `env:`. Passwords reach only the
+  Gradle processes, never `$GITHUB_ENV`.
+- **`signing: env`** gives Gradle `UPLOAD_KEYSTORE_PATH` /
+  `UPLOAD_KEYSTORE_PASSWORD` / `UPLOAD_KEY_PASSWORD` / `UPLOAD_KEY_ALIAS`
+  (allotmint, curtaincall). **`signing: properties`** writes a
+  `keystore.properties` with `upload-keystore.jks` beside it, at
+  `properties-file` (default under `$RUNNER_TEMP`), optionally announced
+  through `properties-env` (encore: `properties-file:
+  android/keystore.properties`; mcp-host-app: `properties-env:
+  MCPHOST_KEYSTORE_PROPERTIES`).
+- **versionCode**: `version-code-scheme: run-attempt` (`run_number*100 +
+  run_attempt`, the default) or `run-plus-1000` (encore's and mcp-host-app's
+  current sequence). Keep each repo on the scheme it has: Play rejects a
+  versionCode at or below any it has seen. Passed as
+  `-P<version-code-property>` (encore and mcp-host-app: `androidVersionCode`);
+  `version-name` is passed only when given.
+- **Publish**: `upload-google-play` (the standard: `r0adkll/upload-google-play`
+  with `package-name`, `track`, `status`, `mapping-file`), `gradle` (the
+  repo's gradle-play-publisher `publish-task`, whose track is set in its
+  `play {}` block), or `none`.
+
+```yaml
+    runs-on: [self-hosted, macOS]
+    environment: google-play
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # ... JDK, Android SDK, tests ...
+      - uses: chrischall/workflows/.github/actions/play-deploy@main
+        env:
+          PLAY_UPLOAD_KEYSTORE_JKS_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_JKS_B64 }}
+          PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          PLAY_SERVICE_ACCOUNT_JSON_B64: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON_B64 }}
+        with:
+          package-name: app.nullnet.encore
+          track: ${{ inputs.track || 'internal' }}
+          status: ${{ inputs.status || 'completed' }}
+          signing: properties
+          properties-file: android/keystore.properties
+          version-code-scheme: run-plus-1000
+          version-code-property: androidVersionCode
+          gradle-flags: --no-daemon
+          mapping-file: android/build/outputs/mapping/release/mapping.txt
+          verify-command: android/scripts/verify-minified-serializers.sh "$AAB_PATH"
+          app-name: Encore
 ```
 
 ### Repo-config templates (outside `.github/workflows/`)

@@ -153,10 +153,11 @@ is the canonical statement of this; don't restate it elsewhere.
 
 Most composite actions have no tests. The only way to validate a change to one
 is to run it against a real consumer repo, so make changes small and verify in
-the Actions UI of the repo you rolled out to. The Apple actions are the
-exception: their bash lives in sibling `.sh` files that
-`scripts/apple-actions.test.sh` runs against stub `security` and `asc` — keep
-new logic there, not inline in `action.yml`.
+the Actions UI of the repo you rolled out to. The Apple actions and
+`play-deploy` are the exception: their bash lives in sibling `.sh` files that
+`scripts/apple-actions.test.sh` (stub `security` and `asc`) and
+`scripts/play-deploy.test.sh` (stub `./gradlew`) run — keep new logic there,
+not inline in `action.yml`.
 
 `scripts/` is different — `scripts/rollout.test.sh` unit-tests `rollout.sh
 --check` by stubbing `gh` and pointing the real script at a fixture fleet, and

@@ -1,0 +1,392 @@
+name: Google Play deploy
+description: >-
+  Build a signed Android App Bundle and publish it to Google Play: decode the
+  fleet's shared upload keystore (and service account) under RUNNER_TEMP,
+  resolve a strictly increasing versionCode, run the bundle task, refuse an
+  unsigned bundle, run an optional repo-specific verify command, upload the
+  .aab as a workflow artifact BEFORE publishing (Play refuses API uploads until
+  a first bundle is uploaded by hand, so a first run's artifact is the
+  bootstrap route), publish with r0adkll/upload-google-play (or the repo's
+  gradle-play-publisher task), and remove every signing file it wrote, under
+  if: always(). Secrets are read from env vars NAMED by the inputs below
+  (composite actions cannot read `secrets`), so map them on this step's `env:`.
+  The caller keeps its own job: runner, `environment:` gate, ref guards, JDK /
+  Android SDK setup and tests (which need no secrets) run before this step.
+
+inputs:
+  package-name:
+    description: Play application id, e.g. app.nullnet.encore. Required when publish is upload-google-play.
+    required: false
+    default: ""
+  track:
+    description: Play track for upload-google-play (internal, alpha, beta, production or a custom track). With publish gradle the track comes from the repo's play {} block.
+    required: false
+    default: internal
+  status:
+    description: "Release status for upload-google-play: completed, draft (uploaded, not rolled out), inProgress or halted."
+    required: false
+    default: completed
+  publish:
+    description: >-
+      upload-google-play (the fleet standard: r0adkll/upload-google-play with
+      package-name/track/status), gradle (run publish-task — for repos whose
+      build applies gradle-play-publisher), or none (build, verify and upload
+      the artifact only).
+    required: false
+    default: upload-google-play
+  gradle-task:
+    description: Gradle task that builds the release bundle.
+    required: false
+    default: ":android:bundleRelease"
+  publish-task:
+    description: Gradle publish task, used only when publish is gradle.
+    required: false
+    default: ":android:publishReleaseBundle"
+  gradle-flags:
+    description: Extra Gradle flags, whitespace-separated (e.g. --no-daemon on a self-hosted runner).
+    required: false
+    default: ""
+  aab-path:
+    description: The bundle the gradle-task writes, relative to the workspace.
+    required: false
+    default: android/build/outputs/bundle/release/android-release.aab
+  mapping-file:
+    description: Optional R8 mapping.txt, passed to upload-google-play and added to the artifact. Blank = none (AGP also embeds the mapping in a minified .aab).
+    required: false
+    default: ""
+  version-code:
+    description: Explicit versionCode override (positive integer). Blank = from version-code-scheme.
+    required: false
+    default: ""
+  version-code-scheme:
+    description: >-
+      run-attempt = run_number*100 + run_attempt (distinct across re-runs;
+      allotmint, curtaincall). run-plus-1000 = run_number + 1000 (encore's and
+      mcp-host-app's existing sequence). Never switch a repo's scheme to one
+      that yields a LOWER code: Play rejects a versionCode at or below one it
+      has seen.
+    required: false
+    default: run-attempt
+  version-code-property:
+    description: Gradle property the versionCode is passed as (-P<name>=<code>).
+    required: false
+    default: versionCode
+  version-name:
+    description: Optional versionName, e.g. v0.11.0 or 0.11.0 (leading v stripped, must be X.Y.Z). Blank = not passed; the build uses the one release-please wrote into the tree.
+    required: false
+    default: ""
+  version-name-property:
+    description: Gradle property the versionName is passed as.
+    required: false
+    default: versionName
+  signing:
+    description: >-
+      How Gradle receives the upload key. env = UPLOAD_KEYSTORE_PATH,
+      UPLOAD_KEYSTORE_PASSWORD, UPLOAD_KEY_PASSWORD and UPLOAD_KEY_ALIAS on the
+      Gradle processes only (allotmint, curtaincall). properties = a
+      keystore.properties (storeFile/storePassword/keyAlias/keyPassword) with
+      upload-keystore.jks beside it (encore, mcp-host-app).
+    required: false
+    default: env
+  properties-file:
+    description: properties mode only. Where keystore.properties is written, relative to the workspace or absolute. Blank = RUNNER_TEMP/play-signing/keystore.properties (preferred — RUNNER_TEMP is emptied per job; a checkout path persists on a self-hosted runner until cleanup).
+    required: false
+    default: ""
+  properties-env:
+    description: properties mode only. Env var through which the build finds keystore.properties (e.g. MCPHOST_KEYSTORE_PROPERTIES); set on the Gradle processes and verify-command only. Blank = none.
+    required: false
+    default: ""
+  key-alias:
+    description: Alias inside the upload keystore. Not secret. The fleet's shared nullnet key is `encore-upload`.
+    required: false
+    default: encore-upload
+  keystore-env:
+    description: Env var holding the base64 upload keystore (.jks).
+    required: false
+    default: PLAY_UPLOAD_KEYSTORE_JKS_B64
+  store-password-env:
+    description: Env var holding the keystore's store password.
+    required: false
+    default: PLAY_UPLOAD_KEYSTORE_PASSWORD
+  key-password-env:
+    description: Env var holding the key password.
+    required: false
+    default: PLAY_UPLOAD_KEY_PASSWORD
+  service-account-env:
+    description: Env var holding the base64 Play API service-account JSON. Not needed when publish is none.
+    required: false
+    default: PLAY_SERVICE_ACCOUNT_JSON_B64
+  verify-command:
+    description: >-
+      Optional shell run after the bundle is built and found signed, BEFORE
+      the artifact upload and publish (so a bundle that fails it reaches
+      neither). Sees AAB_PATH, VERSION_CODE, VERSION_NAME and the signing env,
+      e.g. `android/scripts/verify-minified-serializers.sh "$AAB_PATH"`.
+    required: false
+    default: ""
+  upload-artifact:
+    description: "'true' to upload the bundle (and mapping-file) as a workflow artifact before publishing."
+    required: false
+    default: "true"
+  artifact-name:
+    description: Artifact name prefix; -<versionCode> is appended. Blank = play-release.
+    required: false
+    default: ""
+  artifact-retention-days:
+    description: Artifact retention in days.
+    required: false
+    default: "14"
+  app-name:
+    description: Name for the job summary heading. Blank = package-name.
+    required: false
+    default: ""
+
+outputs:
+  version-code:
+    description: The resolved versionCode.
+    value: ${{ steps.prepare.outputs.version-code }}
+  version-name:
+    description: The versionName passed to Gradle (empty when version-name was blank).
+    value: ${{ steps.prepare.outputs.version-name }}
+  aab-path:
+    description: The signed bundle.
+    value: ${{ inputs.aab-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare signing + version
+      id: prepare
+      shell: bash
+      env:
+        SIGNING: ${{ inputs.signing }}
+        KEYSTORE_ENV: ${{ inputs.keystore-env }}
+        STORE_PASSWORD_ENV: ${{ inputs.store-password-env }}
+        KEY_PASSWORD_ENV: ${{ inputs.key-password-env }}
+        SERVICE_ACCOUNT_ENV: ${{ inputs.service-account-env }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        PROPERTIES_FILE: ${{ inputs.properties-file }}
+        PROPERTIES_ENV: ${{ inputs.properties-env }}
+        PUBLISH: ${{ inputs.publish }}
+        PACKAGE_NAME: ${{ inputs.package-name }}
+        TRACK: ${{ inputs.track }}
+        STATUS: ${{ inputs.status }}
+        VERSION_CODE_IN: ${{ inputs.version-code }}
+        VERSION_CODE_SCHEME: ${{ inputs.version-code-scheme }}
+        VERSION_NAME_IN: ${{ inputs.version-name }}
+        VERSION_CODE_PROPERTY: ${{ inputs.version-code-property }}
+        VERSION_NAME_PROPERTY: ${{ inputs.version-name-property }}
+        GRADLE_TASK: ${{ inputs.gradle-task }}
+        PUBLISH_TASK: ${{ inputs.publish-task }}
+        GRADLE_FLAGS: ${{ inputs.gradle-flags }}
+        AAB_PATH_IN: ${{ inputs.aab-path }}
+        MAPPING_FILE: ${{ inputs.mapping-file }}
+        VERIFY_COMMAND: ${{ inputs.verify-command }}
+        APP_NAME: ${{ inputs.app-name }}
+        ARTIFACT_NAME_IN: ${{ inputs.artifact-name }}
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+      run: bash "$GITHUB_ACTION_PATH/deploy.sh" prepare
+
+    - name: Build the signed release bundle
+      shell: bash
+      env:
+        SIGNING: ${{ inputs.signing }}
+        KEYSTORE_ENV: ${{ inputs.keystore-env }}
+        STORE_PASSWORD_ENV: ${{ inputs.store-password-env }}
+        KEY_PASSWORD_ENV: ${{ inputs.key-password-env }}
+        SERVICE_ACCOUNT_ENV: ${{ inputs.service-account-env }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        PROPERTIES_FILE: ${{ inputs.properties-file }}
+        PROPERTIES_ENV: ${{ inputs.properties-env }}
+        PUBLISH: ${{ inputs.publish }}
+        PACKAGE_NAME: ${{ inputs.package-name }}
+        TRACK: ${{ inputs.track }}
+        STATUS: ${{ inputs.status }}
+        VERSION_CODE_IN: ${{ inputs.version-code }}
+        VERSION_CODE_SCHEME: ${{ inputs.version-code-scheme }}
+        VERSION_NAME_IN: ${{ inputs.version-name }}
+        VERSION_CODE_PROPERTY: ${{ inputs.version-code-property }}
+        VERSION_NAME_PROPERTY: ${{ inputs.version-name-property }}
+        GRADLE_TASK: ${{ inputs.gradle-task }}
+        PUBLISH_TASK: ${{ inputs.publish-task }}
+        GRADLE_FLAGS: ${{ inputs.gradle-flags }}
+        AAB_PATH_IN: ${{ inputs.aab-path }}
+        MAPPING_FILE: ${{ inputs.mapping-file }}
+        VERIFY_COMMAND: ${{ inputs.verify-command }}
+        APP_NAME: ${{ inputs.app-name }}
+        ARTIFACT_NAME_IN: ${{ inputs.artifact-name }}
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        SERVICE_ACCOUNT_PATH: ${{ steps.prepare.outputs.service-account-path }}
+        VERSION_CODE: ${{ steps.prepare.outputs.version-code }}
+        VERSION_NAME: ${{ steps.prepare.outputs.version-name }}
+      run: bash "$GITHUB_ACTION_PATH/deploy.sh" build
+
+    - name: Verify the bundle
+      if: inputs.verify-command != ''
+      shell: bash
+      env:
+        SIGNING: ${{ inputs.signing }}
+        KEYSTORE_ENV: ${{ inputs.keystore-env }}
+        STORE_PASSWORD_ENV: ${{ inputs.store-password-env }}
+        KEY_PASSWORD_ENV: ${{ inputs.key-password-env }}
+        SERVICE_ACCOUNT_ENV: ${{ inputs.service-account-env }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        PROPERTIES_FILE: ${{ inputs.properties-file }}
+        PROPERTIES_ENV: ${{ inputs.properties-env }}
+        PUBLISH: ${{ inputs.publish }}
+        PACKAGE_NAME: ${{ inputs.package-name }}
+        TRACK: ${{ inputs.track }}
+        STATUS: ${{ inputs.status }}
+        VERSION_CODE_IN: ${{ inputs.version-code }}
+        VERSION_CODE_SCHEME: ${{ inputs.version-code-scheme }}
+        VERSION_NAME_IN: ${{ inputs.version-name }}
+        VERSION_CODE_PROPERTY: ${{ inputs.version-code-property }}
+        VERSION_NAME_PROPERTY: ${{ inputs.version-name-property }}
+        GRADLE_TASK: ${{ inputs.gradle-task }}
+        PUBLISH_TASK: ${{ inputs.publish-task }}
+        GRADLE_FLAGS: ${{ inputs.gradle-flags }}
+        AAB_PATH_IN: ${{ inputs.aab-path }}
+        MAPPING_FILE: ${{ inputs.mapping-file }}
+        VERIFY_COMMAND: ${{ inputs.verify-command }}
+        APP_NAME: ${{ inputs.app-name }}
+        ARTIFACT_NAME_IN: ${{ inputs.artifact-name }}
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        SERVICE_ACCOUNT_PATH: ${{ steps.prepare.outputs.service-account-path }}
+        VERSION_CODE: ${{ steps.prepare.outputs.version-code }}
+        VERSION_NAME: ${{ steps.prepare.outputs.version-name }}
+      run: bash "$GITHUB_ACTION_PATH/deploy.sh" verify
+
+    - name: Upload the bundle as an artifact
+      if: inputs.upload-artifact == 'true'
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: ${{ steps.prepare.outputs.artifact-name }}
+        path: ${{ steps.prepare.outputs.artifact-paths }}
+        retention-days: ${{ inputs.artifact-retention-days }}
+        if-no-files-found: error
+
+    - name: Publish to Play (upload-google-play)
+      if: inputs.publish == 'upload-google-play'
+      # An exact release tag, never a SHA (scripts/action-pins.test.sh). This
+      # step receives the service account; dependabot raises the tag here.
+      uses: r0adkll/upload-google-play@v1.1.5
+      with:
+        serviceAccountJson: ${{ steps.prepare.outputs.service-account-path }}
+        packageName: ${{ inputs.package-name }}
+        releaseFiles: ${{ inputs.aab-path }}
+        track: ${{ inputs.track }}
+        status: ${{ inputs.status }}
+        mappingFile: ${{ inputs.mapping-file }}
+
+    - name: Publish to Play (Gradle)
+      if: inputs.publish == 'gradle'
+      shell: bash
+      env:
+        SIGNING: ${{ inputs.signing }}
+        KEYSTORE_ENV: ${{ inputs.keystore-env }}
+        STORE_PASSWORD_ENV: ${{ inputs.store-password-env }}
+        KEY_PASSWORD_ENV: ${{ inputs.key-password-env }}
+        SERVICE_ACCOUNT_ENV: ${{ inputs.service-account-env }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        PROPERTIES_FILE: ${{ inputs.properties-file }}
+        PROPERTIES_ENV: ${{ inputs.properties-env }}
+        PUBLISH: ${{ inputs.publish }}
+        PACKAGE_NAME: ${{ inputs.package-name }}
+        TRACK: ${{ inputs.track }}
+        STATUS: ${{ inputs.status }}
+        VERSION_CODE_IN: ${{ inputs.version-code }}
+        VERSION_CODE_SCHEME: ${{ inputs.version-code-scheme }}
+        VERSION_NAME_IN: ${{ inputs.version-name }}
+        VERSION_CODE_PROPERTY: ${{ inputs.version-code-property }}
+        VERSION_NAME_PROPERTY: ${{ inputs.version-name-property }}
+        GRADLE_TASK: ${{ inputs.gradle-task }}
+        PUBLISH_TASK: ${{ inputs.publish-task }}
+        GRADLE_FLAGS: ${{ inputs.gradle-flags }}
+        AAB_PATH_IN: ${{ inputs.aab-path }}
+        MAPPING_FILE: ${{ inputs.mapping-file }}
+        VERIFY_COMMAND: ${{ inputs.verify-command }}
+        APP_NAME: ${{ inputs.app-name }}
+        ARTIFACT_NAME_IN: ${{ inputs.artifact-name }}
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        SERVICE_ACCOUNT_PATH: ${{ steps.prepare.outputs.service-account-path }}
+        VERSION_CODE: ${{ steps.prepare.outputs.version-code }}
+        VERSION_NAME: ${{ steps.prepare.outputs.version-name }}
+      run: bash "$GITHUB_ACTION_PATH/deploy.sh" publish-gradle
+
+    - name: Summary
+      if: always()
+      shell: bash
+      env:
+        SIGNING: ${{ inputs.signing }}
+        KEYSTORE_ENV: ${{ inputs.keystore-env }}
+        STORE_PASSWORD_ENV: ${{ inputs.store-password-env }}
+        KEY_PASSWORD_ENV: ${{ inputs.key-password-env }}
+        SERVICE_ACCOUNT_ENV: ${{ inputs.service-account-env }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        PROPERTIES_FILE: ${{ inputs.properties-file }}
+        PROPERTIES_ENV: ${{ inputs.properties-env }}
+        PUBLISH: ${{ inputs.publish }}
+        PACKAGE_NAME: ${{ inputs.package-name }}
+        TRACK: ${{ inputs.track }}
+        STATUS: ${{ inputs.status }}
+        VERSION_CODE_IN: ${{ inputs.version-code }}
+        VERSION_CODE_SCHEME: ${{ inputs.version-code-scheme }}
+        VERSION_NAME_IN: ${{ inputs.version-name }}
+        VERSION_CODE_PROPERTY: ${{ inputs.version-code-property }}
+        VERSION_NAME_PROPERTY: ${{ inputs.version-name-property }}
+        GRADLE_TASK: ${{ inputs.gradle-task }}
+        PUBLISH_TASK: ${{ inputs.publish-task }}
+        GRADLE_FLAGS: ${{ inputs.gradle-flags }}
+        AAB_PATH_IN: ${{ inputs.aab-path }}
+        MAPPING_FILE: ${{ inputs.mapping-file }}
+        VERIFY_COMMAND: ${{ inputs.verify-command }}
+        APP_NAME: ${{ inputs.app-name }}
+        ARTIFACT_NAME_IN: ${{ inputs.artifact-name }}
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        SERVICE_ACCOUNT_PATH: ${{ steps.prepare.outputs.service-account-path }}
+        VERSION_CODE: ${{ steps.prepare.outputs.version-code }}
+        VERSION_NAME: ${{ steps.prepare.outputs.version-name }}
+      run: bash "$GITHUB_ACTION_PATH/deploy.sh" summary
+
+    # LAST and always(): composite actions have no post step, and on the
+    # self-hosted Mac the workspace persists between jobs.
+    - name: Clean up signing material
+      if: always()
+      shell: bash
+      env:
+        SIGNING: ${{ inputs.signing }}
+        KEYSTORE_ENV: ${{ inputs.keystore-env }}
+        STORE_PASSWORD_ENV: ${{ inputs.store-password-env }}
+        KEY_PASSWORD_ENV: ${{ inputs.key-password-env }}
+        SERVICE_ACCOUNT_ENV: ${{ inputs.service-account-env }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        PROPERTIES_FILE: ${{ inputs.properties-file }}
+        PROPERTIES_ENV: ${{ inputs.properties-env }}
+        PUBLISH: ${{ inputs.publish }}
+        PACKAGE_NAME: ${{ inputs.package-name }}
+        TRACK: ${{ inputs.track }}
+        STATUS: ${{ inputs.status }}
+        VERSION_CODE_IN: ${{ inputs.version-code }}
+        VERSION_CODE_SCHEME: ${{ inputs.version-code-scheme }}
+        VERSION_NAME_IN: ${{ inputs.version-name }}
+        VERSION_CODE_PROPERTY: ${{ inputs.version-code-property }}
+        VERSION_NAME_PROPERTY: ${{ inputs.version-name-property }}
+        GRADLE_TASK: ${{ inputs.gradle-task }}
+        PUBLISH_TASK: ${{ inputs.publish-task }}
+        GRADLE_FLAGS: ${{ inputs.gradle-flags }}
+        AAB_PATH_IN: ${{ inputs.aab-path }}
+        MAPPING_FILE: ${{ inputs.mapping-file }}
+        VERIFY_COMMAND: ${{ inputs.verify-command }}
+        APP_NAME: ${{ inputs.app-name }}
+        ARTIFACT_NAME_IN: ${{ inputs.artifact-name }}
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        SERVICE_ACCOUNT_PATH: ${{ steps.prepare.outputs.service-account-path }}
+        VERSION_CODE: ${{ steps.prepare.outputs.version-code }}
+        VERSION_NAME: ${{ steps.prepare.outputs.version-name }}
+      run: bash "$GITHUB_ACTION_PATH/deploy.sh" cleanup

@@ -265,6 +265,14 @@ jobs:
         # startup-fail every contents: read caller.
         run: bash scripts/deploy-actions.test.sh
 
+      - name: play-deploy action unit tests
+        # The Google Play deploy's failure modes are quiet or late: an unsigned
+        # bundle Play rejects only after the upload, a versionCode that repeats
+        # or goes backwards (Play never forgets one), a keystore left in a
+        # self-hosted checkout for the next job. Runs the shipped deploy.sh
+        # against a stub ./gradlew and pins those edges.
+        run: bash scripts/play-deploy.test.sh
+
       - name: rollout.sh unit tests
         # --check is what the daily drift sweep runs, and its failure mode is
         # silent under-reporting rather than a crash — nothing downstream would
