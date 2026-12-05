@@ -1,0 +1,114 @@
+name: Deploy failure issue
+description: >
+  Open (or comment on) one `deploy-failed` issue per deploy workflow when it
+  fails, and close it when that deploy next succeeds. A failed deploy usually
+  leaves the previous version serving, so nothing else goes red and the
+  release still looks shipped; an issue notifies, a red run nobody watches
+  does not.
+
+    - name: Report a failed deploy
+      if: failure()
+      uses: chrischall/workflows/.github/actions/deploy-failure-issue@main
+      with:
+        workflow: deploy-backend
+        ref: ${{ github.ref_name }}
+
+  The job needs `permissions: issues: write` (and `actions: read` to name the
+  failing step; without it the issue still opens and says so). Uses the job's
+  GITHUB_TOKEN by default so the issue is authored by github-actions and
+  notifies the owner — an issue opened with the owner's own PAT notifies
+  nobody.
+
+  The issue is keyed on an HTML marker `<!-- deploy-failed:<workflow> -->`,
+  not the title. As a job of its own, use the reusable wrapper
+  `reusable-deploy-failure-issue.yml`; on a `workflow_run` trigger pass the
+  triggering run's conclusion, id, url and head branch.
+
+inputs:
+  workflow:
+    description: >-
+      Name of the deploy that failed; keys the issue. Pass it explicitly:
+      `github.workflow` names the TOP-level workflow, which for a deploy
+      called from release-please is `release-please`.
+    required: true
+  ref:
+    description: The ref being deployed (a release tag, usually).
+    required: false
+    default: ${{ github.ref_name }}
+  sha:
+    description: The commit being deployed. Optional.
+    required: false
+    default: ""
+  conclusion:
+    description: >-
+      success closes the open issue; failure, timed_out or startup_failure
+      report; anything else (cancelled, skipped) does nothing.
+    required: false
+    default: failure
+  run-id:
+    description: The run being reported on. Default this run.
+    required: false
+    default: ${{ github.run_id }}
+  run-attempt:
+    description: The attempt of that run whose failing steps are named.
+    required: false
+    default: ${{ github.run_attempt }}
+  run-url:
+    description: Link to the run. Default this run.
+    required: false
+    default: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  details:
+    description: Extra markdown under the failing steps (step outcomes, rollback state).
+    required: false
+    default: ""
+  footer:
+    description: Markdown replacing the default closing paragraph (e.g. a runbook pointer).
+    required: false
+    default: ""
+  failed-log-lines:
+    description: Quote the last N lines of the failed steps' log. 0 = don't read the log.
+    required: false
+    default: "0"
+  close-on-success:
+    description: Close the open issue when `conclusion` is success.
+    required: false
+    default: "true"
+  label-description:
+    description: Description used if the `deploy-failed` label has to be created.
+    required: false
+    default: A deploy workflow failed — the deployment may be serving a version behind
+  token:
+    description: Token with issues write. Default the job's GITHUB_TOKEN.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  issue:
+    description: The issue number reported on or closed (empty if none).
+    value: ${{ steps.report.outputs.issue }}
+  action:
+    description: created | commented | closed | none
+    value: ${{ steps.report.outputs.action }}
+
+runs:
+  using: composite
+  steps:
+    - name: Open, update or close the deploy-failed issue
+      id: report
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ github.repository }}
+        WORKFLOW: ${{ inputs.workflow }}
+        CONCLUSION: ${{ inputs.conclusion }}
+        DEPLOY_REF: ${{ inputs.ref }}
+        DEPLOY_SHA: ${{ inputs.sha }}
+        RUN_ID: ${{ inputs.run-id }}
+        RUN_ATTEMPT: ${{ inputs.run-attempt }}
+        RUN_URL: ${{ inputs.run-url }}
+        DETAILS: ${{ inputs.details }}
+        FOOTER: ${{ inputs.footer }}
+        FAILED_LOG_LINES: ${{ inputs.failed-log-lines }}
+        CLOSE_ON_SUCCESS: ${{ inputs.close-on-success }}
+        LABEL_DESCRIPTION: ${{ inputs.label-description }}
+      run: bash "$GITHUB_ACTION_PATH/deploy-failure-issue.sh"

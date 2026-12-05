@@ -27,6 +27,60 @@ name: Reusable Fly.io deploy
 #     on the account:
 #         fly tokens create deploy -a <app-name>
 #
+# OPT-IN HARDENING (all off by default; what the hand-rolled allotmint,
+# curtaincall and mcp-host deploys carried and this file used to lack):
+#   rollback-on-failure   capture the live image first; if the health probe
+#                         fails (or is cancelled mid-probe) redeploy exactly
+#                         that image. A failed BUILD or DEPLOY step never rolls
+#                         back: a build failure releases nothing, and a deploy
+#                         that failed partway is left to the issue rather than
+#                         raced by a second deploy. Needs `health-path`.
+#   shared-builder-repos  wait (fly-builder-wait action, fails open, capped)
+#                         while another repo's build is on the Fly builder this
+#                         repo shares. Pass BUILDER_WAIT_TOKEN, a token that can
+#                         read those repos' runs (the org release PAT).
+#   failure-issue         open/comment a `deploy-failed` issue on failure, and
+#                         close it on the next success (deploy-failure-issue
+#                         action). The caller job must then grant
+#                         `issues: write` (+ `actions: read` to name the failing
+#                         step) — see PERMISSIONS below.
+#   create-app            `flyctl apps create` first (idempotent) for a first
+#                         deploy, where the push otherwise fails "app
+#                         repository not found".
+#
+#   e.g. a hardened release deploy:
+#
+#   deploy-backend:
+#     needs: release-please
+#     if: needs.release-please.outputs.releases_created == 'true'
+#     permissions:
+#       contents: read
+#       issues: write
+#       actions: read
+#     uses: chrischall/workflows/.github/workflows/reusable-fly-deploy.yml@main
+#     with:
+#       ref: ${{ needs.release-please.outputs.tag_name }}
+#       app: allotmint-api
+#       health-path: /actuator/health
+#       health-attempts: 40
+#       health-interval-seconds: 15
+#       health-consecutive: 3
+#       rollback-on-failure: true
+#       shared-builder-repos: nullnet-app/curtaincall
+#       failure-issue: true
+#       failure-issue-workflow: deploy-backend
+#     secrets:
+#       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+#       BUILDER_WAIT_TOKEN: ${{ secrets.NULLNET_RELEASE_PAT }}
+#
+# PERMISSIONS: there is deliberately no top-level `permissions:`. A called
+# workflow that REQUESTS a scope its caller did not grant fails at startup,
+# even in a job that would be skipped, so requesting `issues: write` here would
+# break every `contents: read` caller (the rollout fragment is one) whether or
+# not it opted in. Instead the deploy job pins itself to `contents: read`, and
+# the failure-issue job requests nothing and so runs with whatever the caller
+# job granted.
+#
 # PERSISTENCE: app state on a Fly volume (auth tokens, databases) survives a
 # deploy — only the image is replaced. Deploying restarts the Machine, so
 # in-flight requests are dropped unless the app drains on SIGINT.
@@ -46,18 +100,97 @@ on:
         type: string
         required: false
         default: "."
+      app:
+        description: >-
+          Fly app name. Empty reads it from fly.toml's `app` line. Passed to
+          every flyctl call as --app when set.
+        type: string
+        required: false
+        default: ""
       health-path:
         description: >-
           Unauthenticated path probed after rollout to prove the app actually
-          answers. Empty skips the probe.
+          answers. Empty skips the probe (and so disables rollback).
         type: string
         required: false
         default: /healthz
+      health-attempts:
+        description: Probe attempts before the deploy is declared unhealthy.
+        type: number
+        required: false
+        default: 5
+      health-interval-seconds:
+        description: Seconds between probe attempts.
+        type: number
+        required: false
+        default: 10
+      health-consecutive:
+        description: >-
+          Consecutive 200s required. More than 1 catches an image that serves
+          briefly and then dies.
+        type: number
+        required: false
+        default: 1
+      health-timeout-minutes:
+        description: >-
+          Step cap on the probe, so a hang FAILS the step (and rolls back)
+          rather than running into the job timeout as a silent cancel.
+        type: number
+        required: false
+        default: 15
       deploy-args:
         description: Extra args for `flyctl deploy`.
         type: string
         required: false
         default: --remote-only
+      deploy-timeout-minutes:
+        description: >-
+          Step cap on the build + deploy. A stalled build then FAILS (and is
+          reported) instead of being cancelled by the job timeout.
+        type: number
+        required: false
+        default: 60
+      flyctl-version:
+        description: Pin flyctl (e.g. 0.4.104). Empty takes the latest.
+        type: string
+        required: false
+        default: ""
+      create-app:
+        description: Run `flyctl apps create` first (idempotent) for a first deploy.
+        type: boolean
+        required: false
+        default: false
+      rollback-on-failure:
+        description: >-
+          Capture the live image before deploying and redeploy it if the health
+          probe fails. Needs health-path.
+        type: boolean
+        required: false
+        default: false
+      shared-builder-repos:
+        description: >-
+          Other owner/repo(s) building on the same Fly builder; wait while one
+          of them is building. Empty: no wait. Needs BUILDER_WAIT_TOKEN.
+        type: string
+        required: false
+        default: ""
+      shared-builder-workflows:
+        description: Workflow files in those repos whose runs may build.
+        type: string
+        required: false
+        default: deploy-backend.yml deploy-backend-dev.yml release-please.yml
+      failure-issue:
+        description: >-
+          Open/comment a `deploy-failed` issue on failure and close it on the
+          next success. The caller job must grant `issues: write`.
+        type: boolean
+        required: false
+        default: false
+      failure-issue-workflow:
+        description: Name that keys (and titles) the deploy-failed issue.
+        type: string
+        required: false
+        default: fly-deploy
     secrets:
       # Declared, NOT inherited. `secrets: inherit` would hand this workflow
       # every secret the calling repo holds — RELEASE_PAT, CLAUDE_CODE_OAUTH_TOKEN
@@ -69,9 +202,19 @@ on:
       FLY_API_TOKEN:
         description: App-scoped Fly deploy token.
         required: false
-
-permissions:
-  contents: read
+      BUILDER_WAIT_TOKEN:
+        description: >-
+          Token that can read the shared-builder-repos' Actions runs (only with
+          shared-builder-repos). The job's GITHUB_TOKEN cannot see another
+          private repo.
+        required: false
+    outputs:
+      health:
+        description: Outcome of the health probe (success, failure, skipped, …).
+        value: ${{ jobs.deploy.outputs.health }}
+      rollback:
+        description: Outcome of the rollback step (skipped unless it ran).
+        value: ${{ jobs.deploy.outputs.rollback }}
 
 # Declared here rather than in the callers: a caller's own concurrency group
 # only serialises that caller's entry point (a release-triggered job inherits
@@ -85,6 +228,15 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      ready: ${{ steps.guard.outputs.ready }}
+      app: ${{ steps.app.outputs.name }}
+      pre-image: ${{ steps.pre.outputs.image }}
+      deploy: ${{ steps.deploy.outcome }}
+      health: ${{ steps.health.outcome }}
+      rollback: ${{ steps.rollback.outcome }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -113,47 +265,205 @@ jobs:
 
       - uses: superfly/flyctl-actions/setup-flyctl@1.6
         if: steps.guard.outputs.ready == 'true'
+        with:
+          version: ${{ inputs.flyctl-version || 'latest' }}
 
-      - name: Deploy to Fly
+      - name: Resolve the app name
+        id: app
         if: steps.guard.outputs.ready == 'true'
         working-directory: ${{ inputs.working-directory }}
         env:
+          APP_INPUT: ${{ inputs.app }}
+        run: |
+          app="$APP_INPUT"
+          if [ -z "$app" ] && [ -f fly.toml ]; then
+            app=$(grep -m1 '^app' fly.toml | cut -d'"' -f2 | cut -d"'" -f2)
+          fi
+          echo "name=$app" >> "$GITHUB_OUTPUT"
+          echo "app: ${app:-<unknown>}"
+
+      # First-deploy hardening: the registry push fails "app repository not
+      # found" until the app exists. A no-op once it does.
+      - name: Ensure the app exists
+        if: steps.guard.outputs.ready == 'true' && inputs.create-app && steps.app.outputs.name != ''
+        timeout-minutes: 3
+        env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        run: flyctl deploy ${{ inputs.deploy-args }}
+          APP: ${{ steps.app.outputs.name }}
+        run: flyctl apps create "$APP" 2>/dev/null || true
+
+      # Capture the live image BEFORE deploying so a failed probe can roll back
+      # to exactly it. Asking `fly releases` for the previous entry AFTER a bad
+      # deploy is ambiguous (a deploy can add more than one release row); the
+      # pre-deploy snapshot is not. Empty on a first deploy: nothing to roll to.
+      - name: Capture pre-deploy image (rollback target)
+        id: pre
+        if: steps.guard.outputs.ready == 'true' && inputs.rollback-on-failure
+        timeout-minutes: 3
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          APP: ${{ steps.app.outputs.name }}
+        run: |
+          if [ -z "$APP" ]; then
+            echo "::warning title=No rollback target::could not resolve the app name, so a failed deploy cannot be rolled back"
+            exit 0
+          fi
+          IMAGE=$(flyctl releases --app "$APP" --json | jq -r '.[0].ImageRef // empty')
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "rollback target: ${IMAGE:-<none — first deploy>}"
+
+      # Queue behind another repo's build on the shared Fly builder: two native
+      # compiles on it at once make the second push hang until flyctl fails
+      # with an h2c 500, and a concurrency group cannot span repos. Fails OPEN
+      # and is continue-on-error, so it can delay a release but never stop it.
+      - name: Wait for the shared Fly builder (other repos' builds)
+        id: builder-wait
+        if: steps.guard.outputs.ready == 'true' && inputs.shared-builder-repos != ''
+        timeout-minutes: 35
+        continue-on-error: true
+        uses: chrischall/workflows/.github/actions/fly-builder-wait@main
+        with:
+          repos: ${{ inputs.shared-builder-repos }}
+          workflows: ${{ inputs.shared-builder-workflows }}
+          token: ${{ secrets.BUILDER_WAIT_TOKEN }}
+
+      # Named "Fly build…" on purpose: fly-builder-wait recognises another
+      # repo's in-progress build by that step-name prefix. Rename it and the
+      # cross-repo queue silently stops seeing this deploy.
+      - name: Fly build and deploy
+        id: deploy
+        if: steps.guard.outputs.ready == 'true'
+        timeout-minutes: ${{ inputs.deploy-timeout-minutes }}
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          APP: ${{ inputs.app }}
+        run: flyctl deploy ${APP:+--app "$APP"} ${{ inputs.deploy-args }}
 
       # A green `flyctl deploy` means the image rolled out, not that the service
       # answers. The probe also doubles as the wake for a scale-to-zero app,
-      # hence the generous timeout and retries.
+      # hence the generous curl timeout.
       - name: Verify the app answers
+        id: health
         if: steps.guard.outputs.ready == 'true' && inputs.health-path != ''
-        working-directory: ${{ inputs.working-directory }}
+        timeout-minutes: ${{ inputs.health-timeout-minutes }}
+        env:
+          APP: ${{ steps.app.outputs.name }}
+          HEALTH_PATH: ${{ inputs.health-path }}
+          ATTEMPTS: ${{ inputs.health-attempts }}
+          INTERVAL: ${{ inputs.health-interval-seconds }}
+          NEED: ${{ inputs.health-consecutive }}
         run: |
-          app=$(grep -m1 '^app' fly.toml | cut -d'"' -f2)
-          if [ -z "$app" ]; then
-            echo "::warning title=Health probe skipped::could not read the app name from fly.toml"
+          if [ -z "$APP" ]; then
+            echo "::warning title=Health probe skipped::could not resolve the app name (set the app input or fly.toml's app line)"
             exit 0
           fi
-          url="https://${app}.fly.dev${{ inputs.health-path }}"
-          echo "probing $url"
-          for attempt in 1 2 3 4 5; do
-            code=$(curl -s -o /tmp/health.out -w '%{http_code}' --max-time 120 "$url" || echo 000)
+          url="https://${APP}.fly.dev${HEALTH_PATH}"
+          echo "probing $url (need $NEED consecutive 200s, up to $ATTEMPTS attempts)"
+          ok=0
+          for attempt in $(seq 1 "$ATTEMPTS"); do
+            code=$(curl -s -o "$RUNNER_TEMP/health.out" -w '%{http_code}' --max-time 120 "$url" || echo 000)
             if [ "$code" = "200" ]; then
-              echo "health OK: $(head -c 200 /tmp/health.out)"
-              exit 0
+              ok=$((ok+1))
+              if [ "$ok" -ge "$NEED" ]; then
+                echo "health OK: $(head -c 200 "$RUNNER_TEMP/health.out")"
+                exit 0
+              fi
+            else
+              ok=0
             fi
-            echo "attempt $attempt: HTTP $code — retrying"
-            sleep 10
+            echo "attempt $attempt: HTTP $code (consecutive OKs: $ok) — retrying"
+            sleep "$INTERVAL"
           done
-          echo "::error title=App unhealthy::${{ inputs.health-path }} did not return 200 after the deploy"
+          echo "::error title=App unhealthy::$HEALTH_PATH did not return 200 $NEED time(s) in a row after the deploy"
           exit 1
+
+      # Redeploying the captured image restores the last known-good release;
+      # `--image` builds nothing. Gated on the HEALTH outcome, never bare
+      # failure(): a failed build released nothing, and a deploy that failed
+      # partway is left to the issue rather than raced by a second deploy.
+      # Also covers 'cancelled' — a cancel mid-probe leaves an unverified image
+      # live.
+      - name: Roll back to pre-deploy image
+        id: rollback
+        if: >-
+          (failure() || cancelled()) && inputs.rollback-on-failure
+          && (steps.health.outcome == 'failure' || steps.health.outcome == 'cancelled')
+          && steps.pre.outputs.image != ''
+        timeout-minutes: 10
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          APP: ${{ steps.app.outputs.name }}
+          ROLLBACK_IMAGE: ${{ steps.pre.outputs.image }}
+        run: |
+          echo "rolling back $APP to $ROLLBACK_IMAGE"
+          flyctl deploy --app "$APP" --image "$ROLLBACK_IMAGE"
+          echo "::error title=Rolled back::the health probe failed, so $APP is back on its pre-deploy image; this release did NOT ship"
 
       - name: Summarise
         if: steps.guard.outputs.ready == 'true'
-        working-directory: ${{ inputs.working-directory }}
+        env:
+          APP: ${{ steps.app.outputs.name }}
+          REF: ${{ inputs.ref || github.ref_name }}
         run: |
           {
             echo "### Fly app deployed"
             echo
-            echo "- ref: \`${{ inputs.ref || github.ref_name }}\`"
-            echo "- app: \`$(grep -m1 '^app' fly.toml | cut -d'"' -f2)\`"
+            echo "- ref: \`$REF\`"
+            echo "- app: \`${APP:-?}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Opt-in deploy-failed issue. Runs on success too, so the next good deploy
+  # closes the issue a failure opened. A cancel reports only when the rollback
+  # step ran (an unverified image had gone live); a manual cancel before
+  # anything shipped stays silent. No `permissions:` — see PERMISSIONS above.
+  failure-issue:
+    needs: deploy
+    if: >-
+      inputs.failure-issue
+      && (success() || failure()
+          || (cancelled() && needs.deploy.outputs.rollback != '' && needs.deploy.outputs.rollback != 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Describe the outcome
+        id: describe
+        env:
+          RESULT: ${{ needs.deploy.result }}
+          READY: ${{ needs.deploy.outputs.ready }}
+          DEPLOY: ${{ needs.deploy.outputs.deploy }}
+          HEALTH: ${{ needs.deploy.outputs.health }}
+          ROLLBACK: ${{ needs.deploy.outputs.rollback }}
+          PRE_IMAGE: ${{ needs.deploy.outputs.pre-image }}
+          APP: ${{ needs.deploy.outputs.app }}
+        run: |
+          # A token-less run deployed nothing: it must neither open an issue nor
+          # close one a real failure opened.
+          case "$RESULT" in
+            success) if [ "$READY" = true ]; then conclusion=success; else conclusion=skipped; fi ;;
+            cancelled) conclusion=failure ;;
+            *) conclusion=failure ;;
+          esac
+          case "$ROLLBACK" in
+            success) note="**Rollback: ran and succeeded** — the pre-deploy image is live again; this release did NOT ship." ;;
+            failure|cancelled) note="**Rollback: ran and did NOT succeed ($ROLLBACK)** — the app may be on a broken image; intervene now." ;;
+            *) note="**Rollback: not run** — the failure came before a new image was verified bad (or rollback is off / there was no pre-deploy image); the previous image should still be live." ;;
+          esac
+          {
+            echo "conclusion=$conclusion"
+            echo "details<<DETAILS_EOF"
+            echo "- App: \`${APP:-?}\`"
+            echo "- Step outcomes: deploy \`${DEPLOY:-?}\`, health \`${HEALTH:-?}\`, rollback \`${ROLLBACK:-?}\`"
+            echo "- Rollback target: \`${PRE_IMAGE:-none captured}\`"
+            echo "- $note"
+            echo "DETAILS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open, update or close the deploy-failed issue
+        uses: chrischall/workflows/.github/actions/deploy-failure-issue@main
+        with:
+          workflow: ${{ inputs.failure-issue-workflow }}
+          ref: ${{ inputs.ref || github.ref_name }}
+          conclusion: ${{ steps.describe.outputs.conclusion }}
+          details: ${{ steps.describe.outputs.details }}

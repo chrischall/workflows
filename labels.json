@@ -7,7 +7,8 @@
     { "name": "review-with-opus",     "color": "5319e7", "description": "Escalate this PR's auto-review to Opus" },
     { "name": "release-ready",        "color": "fbca04", "description": "Starts auto-review on a release PR" },
     { "name": "auto-review-followup", "color": "d4c5f9", "description": "Tracks unresolved auto-review findings for a PR" },
-    { "name": "orphaned-followup",    "color": "d93f0b", "description": "This follow-up's PR closed without merging — its findings are unowned, not resolved" }
+    { "name": "orphaned-followup",    "color": "d93f0b", "description": "This follow-up's PR closed without merging — its findings are unowned, not resolved" },
+    { "name": "deploy-failed",        "color": "e11d21", "description": "A deploy workflow failed — the deployment may be serving a version behind" }
   ],
   "release-notes": [
     { "name": "enhancement",        "color": "a2eeef", "description": "Release notes: Features" },

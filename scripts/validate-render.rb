@@ -133,11 +133,41 @@ entries.each do |repo, entry|
         elsif !got.map(&:to_s).include?(want)
           failures << "#{repo}/#{rel}: skill-path not inside a step's with: — wanted #{want.inspect}, found #{got.inspect}"
         end
+        if cfg(entry, defaults, 'release') == 'library'
+          # The npm Trusted Publisher refuses OIDC from an environment it does
+          # not name, so the environment must be exactly fleet.json's — absent
+          # when it records none.
+          env  = cfg(entry, defaults, 'publish_environment')
+          have = doc.dig('jobs', 'publish', 'environment')
+          failures << "#{repo}/#{rel}: environment #{have.inspect} != fleet.json #{env.inspect}" unless have.to_s == env && (env.empty? ? !src.match?(/^\s*environment:/) : true)
+          mp = steps.find { |st| st.is_a?(Hash) && st['uses'].to_s.include?('mcp-publish') } || {}
+          w  = mp['with'] || {}
+          failures << "#{repo}/#{rel}: library publish does not wait for npm" unless w['wait-for-npm'] == 'true'
+          failures << "#{repo}/#{rel}: test-command #{w['test-command'].inspect} != fleet.json" unless w['test-command'].to_s == cfg(entry, defaults, 'test_command')
+        end
 
       when 'ci.yml'
-        want = cfg(entry, defaults, 'test_command')
-        got  = doc.dig('jobs', 'ci', 'with', 'test-command').to_s
-        failures << "#{repo}/#{rel}: test-command #{got.inspect} != fleet.json #{want.inspect}" unless got == want
+        if cfg(entry, defaults, 'ci') == 'swift'
+          # The rendered Swift CI. Its two per-repo values must land where the
+          # runner reads them, and the gate must bracket every real step.
+          job = doc.dig('jobs', 'ci') || {}
+          want = cfg(entry, defaults, 'swift_timeout')
+          failures << "#{repo}/#{rel}: timeout-minutes #{job['timeout-minutes'].inspect} != fleet.json #{want.inspect}" unless job['timeout-minutes'].to_s == want
+          steps = job['steps'] || []
+          failures << "#{repo}/#{rel}: arm-gate is not the first step" unless steps.first.to_h['uses'].to_s.include?('/arm-gate@')
+          failures << "#{repo}/#{rel}: report-ci-gated is not the last step" unless steps.last.to_h['uses'].to_s.include?('/report-ci-gated@')
+          lint = cfg(entry, defaults, 'swift_lint_command')
+          got  = steps.select { |st| st['name'] == 'SwiftFormat lint' }.map { |st| st['run'].to_s }
+          if lint.empty?
+            failures << "#{repo}/#{rel}: renders a lint step but fleet.json records no swift_lint_command" unless got.empty?
+          elsif got != [lint]
+            failures << "#{repo}/#{rel}: lint #{got.inspect} != fleet.json #{lint.inspect}"
+          end
+        else
+          want = cfg(entry, defaults, 'test_command')
+          got  = doc.dig('jobs', 'ci', 'with', 'test-command').to_s
+          failures << "#{repo}/#{rel}: test-command #{got.inspect} != fleet.json #{want.inspect}" unless got == want
+        end
 
       when 'pr-auto-review.yml'
         want = cfg(entry, defaults, 'rereview_on_push')

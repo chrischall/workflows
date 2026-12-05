@@ -124,6 +124,13 @@ jobs:
         # must name an exact version (fleet-audit#285).
         run: bash scripts/action-pins.test.sh
 
+      - name: fleet action-pin audit unit tests
+        # scripts/pin-policy.sh is the classifier action-pins.test.sh sources
+        # AND the daily fleet-drift sweep runs against every fleet repo. Its
+        # failure mode is a report that says "clean" about a repo it never
+        # read, so the API-error and missing-dir rows are exit 2, not 0.
+        run: bash scripts/pin-policy.test.sh
+
       - name: release-message drift tripwire
         # The same two pieces of knowledge — which text GitHub commits, and
         # which commit types matter — exist in BOTH reusable-pr-auto-review.yml
@@ -230,6 +237,13 @@ jobs:
         # pins that duplicates must not mask a genuine failure.
         run: bash scripts/mcp-registry-publish.test.sh
 
+      - name: .mcpb allowlist staging unit tests
+        # Without a .mcpbignore, mcp-publish packs an allowlist staged into a
+        # temp dir; with one, it packs in place as before. A wrong allowlist
+        # ships a bundle with no server in it (or a .env), and the release is
+        # still green — these pin what goes in and that every gap is an error.
+        run: bash scripts/mcpb-stage.test.sh
+
       - name: release-ref resolver unit tests
         # Decides whether a release publishes and as what, on both the fresh
         # release path and the `republish_tag` escape hatch (#283). Its
@@ -245,6 +259,33 @@ jobs:
         # the two-job split and the push job's refusal of any patch outside
         # the declared lockfiles.
         run: bash scripts/lockfix.test.sh
+
+      - name: Apple signing actions unit tests
+        # apple-signing / apple-signing-cleanup / asc-upload /
+        # apple-build-number all run on the ONE shared, non-ephemeral
+        # self-hosted Mac, so every failure lands on the next job: a keychain
+        # left in the search list, a .p12 or .p8 left on disk, another job's
+        # provisioning profile deleted. These run the shipped scripts against
+        # stub `security` and `asc` and pin that hygiene.
+        run: bash scripts/apple-actions.test.sh
+
+      - name: Deploy actions + reusable Fly deploy unit tests
+        # deploy-failure-issue and fly-builder-wait fail quietly: a reporter
+        # that dedupes on the wrong key or closes on a dry run, a builder wait
+        # that fails closed (blocks a release) or never sees the other repo's
+        # build (two native compiles collide). Runs the shipped scripts against
+        # stub `gh`, and pins reusable-fly-deploy.yml's opt-in wiring —
+        # including that it never REQUESTS issues: write, which would
+        # startup-fail every contents: read caller.
+        run: bash scripts/deploy-actions.test.sh
+
+      - name: play-deploy action unit tests
+        # The Google Play deploy's failure modes are quiet or late: an unsigned
+        # bundle Play rejects only after the upload, a versionCode that repeats
+        # or goes backwards (Play never forgets one), a keystore left in a
+        # self-hosted checkout for the next job. Runs the shipped deploy.sh
+        # against a stub ./gradlew and pins those edges.
+        run: bash scripts/play-deploy.test.sh
 
       - name: rollout.sh unit tests
         # --check is what the daily drift sweep runs, and its failure mode is
@@ -277,3 +318,10 @@ jobs:
         # release.yml names labels, labels.json creates them, and if they drift
         # apart the only symptom is a changelog section that stays empty.
         run: bash scripts/labels.test.sh
+
+      - name: fleet-conventions doc tests
+        # Repo CLAUDE.md files link to fleet-conventions.md's canonical
+        # sections by heading instead of restating them, so a renamed heading
+        # strands every pointer silently. The version-file list is also checked
+        # against templates/release-please-config.json, the config it describes.
+        run: bash scripts/fleet-conventions.test.sh

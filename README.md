@@ -1,7 +1,8 @@
 # workflows
 
 Reusable GitHub Actions workflows and composite actions for the fleet
-(33 chrischall repos + 6 nullnet-app repos). Consumers reference `@main`.
+(every repo in `fleet.json`; `jq '.repos|length' fleet.json` is the count).
+Consumers reference `@main`.
 
 | Component | Kind | Consumers |
 |---|---|---|
@@ -11,16 +12,23 @@ Reusable GitHub Actions workflows and composite actions for the fleet
 | `.github/workflows/reusable-mcp-ci.yml` | reusable workflow | node repos |
 | `.github/workflows/reusable-cloudflare-deploy.yml` | reusable workflow | web repos (OpenNext → Cloudflare Workers) |
 | `.github/workflows/reusable-fly-deploy.yml` | reusable workflow | repos with a Fly.io backend |
+| `.github/workflows/reusable-deploy-failure-issue.yml` | reusable workflow | any deploy that should file a `deploy-failed` issue when it goes red |
 | `.github/workflows/reusable-dependabot-lockfix.yml` | reusable workflow | repos with derived lockfiles dependabot can't refresh |
 | `.github/workflows/reusable-release-please.yml` | reusable workflow | MCP repos by default (via `templates/release-please-reusable.yml`; `reusable_release: ""` opts out) |
 | `.github/actions/arm-gate` | composite action | bespoke-CI repos (gradle, swift), and `reusable-mcp-ci.yml`'s gate job |
+| `.github/actions/report-ci-gated` | composite action | the last step of the same bespoke CI jobs, and `reusable-mcp-ci.yml`'s `ci` job |
 | `templates/ci-gradle.yml` | starter template | Gradle/KMP repos |
+| `templates/ci-swift.yml` | stub template | renders `ci.yml` for SwiftPM repos with `ci: swift` (the `swift-*-automation` packages) |
+| `templates/release-please-library.yml` | stub template | renders `release-please.yml` for npm libraries with `release: library` (mcp-utils, opencode-copilot-plugin) |
 | `templates/dependabot-lockfix-{npm,gradle,gradle-verify}.yml` | stub templates | repos with `lockfix` set in `fleet.json` |
 | `templates/dependabot-{npm,gradle,swift,uv,actions}.yml` | repo-config template | renders `.github/dependabot.yml`; ecosystem picked by `dependabot` in `fleet.json` |
 | `templates/release-please-config.json` | repo-config template | renders `release-please-config.json`; repos with `release_config: mcp` |
 | `templates/release-notes.yml` | repo-config template | renders `.github/release.yml`; all repos unless `release_notes: none` |
-| `.github/actions/mcp-publish` | composite action | MCP publishers |
+| `.github/actions/mcp-publish` | composite action | MCP publishers, and npm libraries via `templates/release-please-library.yml` |
 | `.github/actions/install-mcp-publisher` | composite action | via mcp-publish |
+| `.github/actions/apple-signing`, `apple-signing-cleanup`, `asc-upload`, `apple-build-number` | composite actions | Apple deploy jobs on the shared self-hosted Mac (see [Apple signing actions](#apple-signing-actions)) |
+| `.github/actions/deploy-failure-issue`, `fly-builder-wait` | composite actions | `reusable-fly-deploy.yml` and hand-rolled deploys (see [Deploy hardening](#deploy-hardening)) |
+| `.github/actions/play-deploy` | composite action | Google Play deploy jobs (see [Google Play deploy](#google-play-deploy)) |
 | `.github/workflows/fleet-catalog.yml` | this repo's own nightly schedule | none — builds `catalog.json` from each public fleet repo's `mint.yaml`, or each `packages/*/mint.yaml` of a monorepo (`scripts/build-fleet-catalog.py`, kinds in `catalog-kinds.json`) and publishes it to https://chrischall.github.io/workflows/catalog.json, mcp-host's `FLEET_CATALOG_URL` |
 
 The pipeline contract: non-release PR → auto-review emits a mandatory
@@ -73,8 +81,12 @@ auto-merge on, squash-only, delete branch on merge); flip both together.
 that standard without changing anything — each gap is a silent failure mode,
 so run it after bootstrapping a repo and whenever a merge happens that the
 pipeline should have held. It also checks delete-branch-on-merge on the
-owners' repos that `fleet.json` omits (mcp-host-app, this repo), where merged
-branches otherwise pile up unnoticed.
+owners' repos that `fleet.json` omits (this repo, a few private tools), where
+merged branches otherwise pile up unnoticed. A listed repo with
+`ruleset_audit: "branch-cleanup"` is held to that same branch-cleanup-only
+check and refused by `--execute`: mcp-host-app is listed that way, so its stubs
+are under the drift sweep while its audit stays what it was when it was
+deliberately left out of `fleet.json`.
 Status mode also suppresses the duplicate CI run a non-arming label would
 trigger on an already-armed PR (#12) — unsafe to suppress in fail mode, where
 a green skip would overwrite a legitimately red check on the same SHA.
@@ -88,9 +100,9 @@ pre-arming labels, leaving a PR armed for auto-merge and blocked on a required
 status with no further event coming to clear it (#188).
 Fork PRs cannot post their OWN `ci-gated`: their `GITHUB_TOKEN` is capped
 read-only whatever the stub requests, so the POST 403s. The `ci` job therefore
-posts nothing for them. Bespoke-CI repos get the same rule from `arm-gate`,
-which publishes `is_fork` for their reporter step to guard on
-(`templates/ci-gradle.yml` shows the shape).
+posts nothing for them. Bespoke-CI repos get the same rule from the
+`report-ci-gated` action, their last step (`templates/ci-gradle.yml` shows the
+shape).
 
 An UN-ARMED fork does not build at all. It used to — on the reasoning that the
 unreported `ci-gated` context blocked the merge anyway — but `ci-fork-status.yml`
@@ -300,6 +312,14 @@ check counts as satisfied and would let the merge button go live before CI ran).
 Drop it in as the first step of the CI job; `templates/ci-gradle.yml` is a
 ready-to-adapt Gradle/KMP starting point that uses it.
 
+`report-ci-gated` is the other half: the last step of the same job, under
+`if: always()`, flips `ci-gated` to the real outcome. It replaces the ~35-line
+reporter that was copied into every bespoke CI file — copies that disagreed
+about a cancelled run. The rule is now one place: a cancelled run posts
+`error` ("CI cancelled — not a failure, re-run to retry"), which blocks the
+merge exactly as `failure` does and is treated as terminal by every reader of
+`ci-gated`. `reusable-mcp-ci.yml`'s `ci` job calls it too.
+
 `reusable-cloudflare-deploy.yml` standardizes shipping a Next.js `web/` app to
 Cloudflare Workers via OpenNext (`npm ci` → `opennextjs-cloudflare build` →
 `deploy`), authed with a `CLOUDFLARE_API_TOKEN` repo secret + a non-secret
@@ -322,6 +342,45 @@ against the new backend should `needs: deploy-runner`.
 
 It exists because hand-deployed services drift: one hosted MCP server had
 drifted far enough to keep serving a tool schema its repo had already replaced.
+
+#### Deploy hardening
+
+`reusable-fly-deploy.yml` also carries, **all opt-in and off by default**, what
+the hand-rolled allotmint, curtaincall and mcp-host deploys had and it lacked:
+
+| input | what it does |
+| --- | --- |
+| `rollback-on-failure` | captures the live image first and redeploys it if the health probe fails or is cancelled mid-probe. A failed build or deploy step never rolls back. Tune the probe with `health-attempts`, `health-interval-seconds`, `health-consecutive`. |
+| `shared-builder-repos` (+ secret `BUILDER_WAIT_TOKEN`) | waits, via the `fly-builder-wait` action, while another repo's build is on the Fly builder this repo shares. Fails open and is capped at 30 min, so it can delay a release but never stop one. |
+| `failure-issue` | opens or comments on a `deploy-failed` issue on failure and closes it on the next success, via the `deploy-failure-issue` action. Keyed on `failure-issue-workflow`. |
+| `create-app`, `app`, `flyctl-version`, `deploy-timeout-minutes` | first-deploy `apps create`, an explicit app name, a pinned flyctl, and a step cap so a stalled build fails (and is reported) instead of being cancelled by the job timeout. |
+
+The file has **no top-level `permissions:`** on purpose. A called workflow that
+requests a scope its caller did not grant fails at startup, even in a job that
+would be skipped. Requesting `issues: write` would break every
+`contents: read` caller, the rollout fragment included. The deploy job pins
+itself to `contents: read`. The failure-issue job requests nothing, so a caller
+that sets `failure-issue: true` grants `issues: write` (and `actions: read`, to
+name the failing step) on its calling job.
+
+The build step is named `Fly build and deploy` because `fly-builder-wait`
+recognises another repo's in-progress build by step-name prefix (`Fly build` or
+the hand-rolled deploys' `Build + push native image`). Renaming it silently
+removes the deploy from the cross-repo queue.
+
+`reusable-deploy-failure-issue.yml` wraps the same action as a job of its own,
+for a deploy that is not a Fly deploy. Call it with `if: failure()` after the
+deploy job, or from a `workflow_run` listener that passes the triggering run's
+`conclusion`, `run-id`, `run-attempt`, `run-url` and `head_branch`. The issue
+is keyed on `<!-- deploy-failed:<workflow> -->` in its body, not on its title,
+so each deploy keeps one thread and repeats comment on it. It is opened with
+the job's `GITHUB_TOKEN`, so the author is github-actions and the owner is
+notified. An issue opened with the owner's own PAT notifies nobody. This
+reconciles mcp-host's and mcp-host-app's diverged in-repo copies: mcp-host-app's
+close-on-success is the default (`close-on-success: false` keeps mcp-host's
+close-by-hand). Its repo-specific log summariser becomes `failed-log-lines: N`
+or the caller's own `details`. `scripts/deploy-actions.test.sh` runs both
+actions' scripts against a stub `gh` and pins the reusable's wiring.
 
 `reusable-dependabot-lockfix.yml` regenerates derived lockfiles on dependabot
 PRs and pushes them back with the release PAT (so CI retriggers), for bumps
@@ -446,6 +505,128 @@ owns, since `followup-orphan-sweep.yml` creates `orphaned-followup` on demand
 and two definitions would mean the colour depends on who reached the repo
 first.
 
+### Apple signing actions
+
+Four composite actions for the TestFlight / App Store Connect / Developer ID
+jobs, all of which run on the org's one shared, non-ephemeral self-hosted Mac.
+Each keeps its bash in a sibling `.sh` that `scripts/apple-actions.test.sh`
+runs against stub `security` and `asc`.
+
+- `apple-build-number` — `run_number*100 + run_attempt` (override with
+  `build-number`), plus an optional `marketing-version` normalised to `X.Y.Z`.
+- `apple-signing` — job-scoped keychain (random password, prepended to the
+  user search list, default/login keychains untouched), `.p12`s imported with
+  `-T` for named tools (never `-A`), profiles by ASC id or base64 env var
+  installed by UUID and recorded only if this job created them, the ASC key as
+  a job-local `.p8` with `ASC_BYPASS_KEYCHAIN` + an empty job-local
+  `ASC_CONFIG_PATH`, and `DEVELOPER_DIR`. Secrets are read from env vars the
+  inputs **name** (defaults: `DIST_CERT_P12_B64`/`DIST_CERT_PASSWORD`,
+  `ASC_KEY_ID`/`ASC_ISSUER_ID`/`ASC_PRIVATE_KEY_B64`), because a composite
+  action has no `secrets` context — map them on the step's `env:`.
+- `apple-signing-cleanup` — the other half. Composite actions have no post
+  step, so it must be the job's **last** step, under `if: always()`. Restores
+  the search list (keeping entries someone else added mid-job), deletes the
+  keychain, removes only the recorded profiles, and never fails the job.
+- `asc-upload` — `asc publish testflight` for an `.ipa` or `.pkg`; `group:
+  internal` attaches to every internal beta group, blank uploads only. Checks
+  the runner's asc supports every flag before uploading.
+
+```yaml
+    runs-on: [self-hosted, macOS]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: ver
+        uses: chrischall/workflows/.github/actions/apple-build-number@main
+        with:
+          marketing-version: ${{ inputs.marketing_version }}
+      - uses: chrischall/workflows/.github/actions/apple-signing@main
+        env:
+          DIST_CERT_P12_B64: ${{ secrets.DIST_CERT_P12_B64 }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+        with:
+          profile-ids: |
+            4322ZZ3WLW
+      # ... archive + export using $ASC_PRIVATE_KEY_PATH etc. ...
+      - uses: chrischall/workflows/.github/actions/asc-upload@main
+        with:
+          app-id: "1234567890"
+          ipa: build/App.ipa
+          group: internal
+      - if: always()
+        uses: chrischall/workflows/.github/actions/apple-signing-cleanup@main
+```
+
+### Google Play deploy
+
+`play-deploy` is one composite action for the nullnet apps' `deploy-play.yml`
+(allotmint, curtaincall, encore, mcp-host-app). It decodes the shared upload
+keystore and the Play service account under `$RUNNER_TEMP`, resolves the
+versionCode, runs the bundle task, refuses an unsigned bundle, runs an
+optional `verify-command`, uploads the `.aab` as an artifact **before**
+publishing (Play refuses API uploads until a first bundle goes up by hand, so
+a failed first run's artifact is the bootstrap route), publishes, and removes
+every signing file under `if: always()` as its own last step. Its bash is
+`deploy.sh`, tested by `scripts/play-deploy.test.sh` against a stub
+`./gradlew`.
+
+It is an action, not a reusable workflow, because each repo keeps parts of
+the job that differ: the runner (ubuntu or the self-hosted Mac), the
+`google-play` environment gate and ref guards, JDK / Android SDK setup, and
+tests, which need no secrets and run before it.
+
+- **Secrets** are read from env vars the inputs **name** (defaults
+  `PLAY_UPLOAD_KEYSTORE_JKS_B64`, `PLAY_UPLOAD_KEYSTORE_PASSWORD`,
+  `PLAY_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON_B64`; alias
+  `encore-upload`). Map them on the step's `env:`. Passwords reach only the
+  Gradle processes, never `$GITHUB_ENV`.
+- **`signing: env`** gives Gradle `UPLOAD_KEYSTORE_PATH` /
+  `UPLOAD_KEYSTORE_PASSWORD` / `UPLOAD_KEY_PASSWORD` / `UPLOAD_KEY_ALIAS`
+  (allotmint, curtaincall). **`signing: properties`** writes a
+  `keystore.properties` with `upload-keystore.jks` beside it, at
+  `properties-file` (default under `$RUNNER_TEMP`), optionally announced
+  through `properties-env` (encore: `properties-file:
+  android/keystore.properties`; mcp-host-app: `properties-env:
+  MCPHOST_KEYSTORE_PROPERTIES`).
+- **versionCode**: `version-code-scheme: run-attempt` (`run_number*100 +
+  run_attempt`, the default) or `run-plus-1000` (encore's and mcp-host-app's
+  current sequence). Keep each repo on the scheme it has: Play rejects a
+  versionCode at or below any it has seen. Passed as
+  `-P<version-code-property>` (encore and mcp-host-app: `androidVersionCode`);
+  `version-name` is passed only when given.
+- **Publish**: `upload-google-play` (the standard: `r0adkll/upload-google-play`
+  with `package-name`, `track`, `status`, `mapping-file`), `gradle` (the
+  repo's gradle-play-publisher `publish-task`, whose track is set in its
+  `play {}` block), or `none`.
+
+```yaml
+    runs-on: [self-hosted, macOS]
+    environment: google-play
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # ... JDK, Android SDK, tests ...
+      - uses: chrischall/workflows/.github/actions/play-deploy@main
+        env:
+          PLAY_UPLOAD_KEYSTORE_JKS_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_JKS_B64 }}
+          PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          PLAY_SERVICE_ACCOUNT_JSON_B64: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON_B64 }}
+        with:
+          package-name: app.nullnet.encore
+          track: ${{ inputs.track || 'internal' }}
+          status: ${{ inputs.status || 'completed' }}
+          signing: properties
+          properties-file: android/keystore.properties
+          version-code-scheme: run-plus-1000
+          version-code-property: androidVersionCode
+          gradle-flags: --no-daemon
+          mapping-file: android/build/outputs/mapping/release/mapping.txt
+          verify-command: android/scripts/verify-minified-serializers.sh "$AAB_PATH"
+          app-name: Encore
+```
+
 ### Repo-config templates (outside `.github/workflows/`)
 
 Three of the fleet's config files are not workflows, and until they were
@@ -479,6 +660,38 @@ left `apple-swift-mcp` and the three `swift-*-automation` packages on
 (fleet-audit#360, #640). A wrong value here is invisible: the config is valid
 and dependabot simply watches nothing.
 
+**`ci` and `release` modes.** `ci`: `standard` renders `ci.yml` (the
+`reusable-mcp-ci.yml` stub, with `build_command`/`test_command`) and
+`ci-fork-status.yml`; `swift` renders `ci.yml` from `templates/ci-swift.yml`, a
+gated SwiftPM build/test/lint on the shared self-hosted Mac that skips fork PRs
+outright (so no `ci-fork-status.yml`), tuned by `swift_timeout` and
+`swift_lint_command` (empty drops the lint step); `custom` renders no CI stub
+and `none` means the repo has no gated CI at all, which `update-ruleset.sh`
+reads as "require no `ci-gated` status" — so a repo whose CI is ungated
+(nullnet's `check.yml`) stays `none`, because `custom` would require a status
+nothing posts. `release`: `mcp` renders the MCP release stub (`mcp-publish`
+with skill/.mcpb/registry/ClawHub); `library` renders
+`templates/release-please-library.yml`, the same reusable release-please plus
+an npm-only `mcp-publish` publish job that runs `test_command`, waits until npm
+serves what it published (`wait-for-npm`, fatal there) and is bound to main,
+with `publish_environment` naming the GitHub environment when the package's npm
+Trusted Publisher requires one; `custom` and `none` render nothing (`custom`
+when the repo keeps a hand-written release workflow). An unknown value of
+either is a hard error.
+
+Two npm publishers stay `release: custom` on purpose. **fetchproxy** publishes
+five `@fetchproxy/*` workspaces in dependency order with `npm ci
+--ignore-scripts` behind the `npm-publish` environment, rewrites cross-package
+caret ranges on every release PR (`sync-cross-deps`), and ships release
+candidates to the `next` dist-tag from a separate dispatch workflow; the
+library stub covers none of that, and `mcp-publish` publishes workspaces in
+`npm query` order with scripts on. **mcp-host** publishes only `packages/cli`
+without installing anything (the composite always runs a root `npm ci` + build
+beside the OIDC identity) and sequences two deploys in the same workflow.
+mcp-utils stays `ci: custom`: it depends on the MCP server SDK and ships two
+non-server bins, which the standard CI's confirm-gate and fs-confinement lints
+reject as an ambiguous server bin.
+
 `fleet.json` keys: `lockfix` (`npm`|`gradle`|`gradle-verify`, or empty; see
 the lockfix section above), `lockfix_gradle_tasks` (`gradle-verify` only),
 `dependabot` (`npm`|`gradle`|`swift`|`uv`|`actions`|`none`),
@@ -488,9 +701,11 @@ fragment name, see below), `dependabot_extra`
 `dependabot_extra_ignore` (comma-separated `<ecosystem>:<fragment>`, see
 below), `release_config`
 (`mcp`|`none`), `release_notes` (`on`|`none`), `package_name`, `release_type`,
-`version_files` (comma-separated), and the optional release-please keys
+`version_files` (comma-separated), the optional release-please keys
 `bump_minor_pre_major`, `initial_version`, `include_v_in_tag`,
-`include_component_in_tag`.
+`include_component_in_tag`, `swift_timeout` and `swift_lint_command` (`ci:
+swift`), `publish_environment` (`release: library`), and `ruleset_audit`
+(empty or `branch-cleanup`; read by `update-ruleset.sh` only).
 
 **An empty optional release-please key means the key is ABSENT from the
 rendered config, not defaulted.** That distinction is load-bearing:

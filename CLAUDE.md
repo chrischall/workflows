@@ -151,9 +151,13 @@ of several", and dropping a pin doesn't fail a release, it silently starts
 shipping the repo's other skills under new slugs. `docs/fleet-conventions.md`
 is the canonical statement of this; don't restate it elsewhere.
 
-The composite actions have no tests. The only way to validate an action change
+Most composite actions have no tests. The only way to validate a change to one
 is to run it against a real consumer repo, so make changes small and verify in
-the Actions UI of the repo you rolled out to.
+the Actions UI of the repo you rolled out to. The Apple actions and
+`play-deploy` are the exception: their bash lives in sibling `.sh` files that
+`scripts/apple-actions.test.sh` (stub `security` and `asc`) and
+`scripts/play-deploy.test.sh` (stub `./gradlew`) run — keep new logic there,
+not inline in `action.yml`.
 
 `scripts/` is different — `scripts/rollout.test.sh` unit-tests `rollout.sh
 --check` by stubbing `gh` and pointing the real script at a fixture fleet, and
@@ -166,7 +170,10 @@ report that quietly says less than it should, which nothing downstream notices.
 (publishing constraints, bundling, stdio, versioning, write-verification,
 transport archetypes). That doc is the canonical home — when a convention would
 otherwise get copy-pasted into another repo's CLAUDE.md, put it there and link
-it instead.
+it instead. Repo CLAUDE.md files link to its sections by heading, so
+`scripts/fleet-conventions.test.sh` pins the linked headings and checks the
+version-file list against `templates/release-please-config.json`. Rename a
+linked heading only together with the fleet's pointers.
 
 Policy that applies to *all* my work (PR/merge/label rules, auto-review
 follow-ups) lives in `~/.claude/CLAUDE.md` and must not be duplicated here.

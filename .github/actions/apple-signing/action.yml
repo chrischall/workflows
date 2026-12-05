@@ -1,0 +1,104 @@
+name: Apple signing
+description: >-
+  Put a job's Apple signing material on the shared self-hosted Mac in a form
+  apple-signing-cleanup can remove completely: a job-scoped temporary keychain
+  (random password, prepended to the user search list, default/login keychains
+  untouched) holding the listed .p12 certificates imported with -T for named
+  tools (never -A); provisioning profiles downloaded by id with asc or decoded
+  from base64, installed by UUID and recorded only if this job created them;
+  the App Store Connect API key as a job-local .p8 with asc isolated from any
+  login stored on the Mac; and DEVELOPER_DIR. Secrets are read from env vars
+  NAMED by the inputs below (composite actions cannot read `secrets`), so map
+  them on this step's `env:`. ALWAYS pair with a final
+  `if: always()` step using apple-signing-cleanup — composite actions have no
+  post step, and the Mac is shared and not ephemeral. Call once per job.
+
+inputs:
+  certificates:
+    description: >-
+      Newline-separated `<P12_BASE64_ENV> <PASSWORD_ENV>` pairs, one per
+      certificate, naming env vars on this step. Add
+      `DEV_CERT_P12_B64 DEV_CERT_PASSWORD` for an archive under
+      -allowProvisioningUpdates, `MAC_INSTALLER_CERT_P12_B64
+      MAC_INSTALLER_CERT_PASSWORD` for a Mac .pkg.
+    required: false
+    default: DIST_CERT_P12_B64 DIST_CERT_PASSWORD
+  trusted-apps:
+    description: Space-separated tools allowed to use the imported keys without a prompt (one `-T` each). Never `-A`.
+    required: false
+    default: /usr/bin/codesign /usr/bin/security /usr/bin/productbuild
+  team-id:
+    description: Optional Apple team id; when set, fail unless a valid codesigning identity for it was imported.
+    required: false
+    default: ""
+  profile-ids:
+    description: Newline-separated App Store Connect provisioning profile ids to download with asc (needs asc-api-key true).
+    required: false
+    default: ""
+  profile-envs:
+    description: Space-separated names of env vars holding base64 provisioning profiles.
+    required: false
+    default: ""
+  profile-dirs:
+    description: >-
+      Newline-separated directories to install profiles into. Blank =
+      ~/Library/MobileDevice/Provisioning Profiles and
+      ~/Library/Developer/Xcode/UserData/Provisioning Profiles.
+    required: false
+    default: ""
+  asc-api-key:
+    description: "'true' to set up the App Store Connect API key (ASC_KEY_ID / ASC_ISSUER_ID / ASC_PRIVATE_KEY_PATH exported to later steps); 'false' for jobs that never talk to ASC."
+    required: false
+    default: "true"
+  asc-key-id-env:
+    description: Env var holding the ASC API key id.
+    required: false
+    default: ASC_KEY_ID
+  asc-issuer-id-env:
+    description: Env var holding the ASC API issuer id.
+    required: false
+    default: ASC_ISSUER_ID
+  asc-private-key-env:
+    description: Env var holding the base64 .p8 private key.
+    required: false
+    default: ASC_PRIVATE_KEY_B64
+  asc-path:
+    description: The runner's asc binary (the Mac's own Homebrew install, maintained out of band; never installed by a job).
+    required: false
+    default: /opt/homebrew/bin/asc
+  developer-dir:
+    description: DEVELOPER_DIR to export for later steps (never `sudo xcode-select`). Blank = leave unset.
+    required: false
+    default: /Applications/Xcode.app/Contents/Developer
+
+outputs:
+  keychain-path:
+    description: Path of the job keychain.
+    value: ${{ steps.setup.outputs.keychain-path }}
+  asc-private-key-path:
+    description: Path of the job-local AuthKey_<id>.p8 (empty when asc-api-key is false).
+    value: ${{ steps.setup.outputs.asc-private-key-path }}
+  profile-uuids:
+    description: Space-separated UUIDs of the installed profiles, in input order.
+    value: ${{ steps.setup.outputs.profile-uuids }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Apple signing
+      id: setup
+      shell: bash
+      env:
+        CERTIFICATES: ${{ inputs.certificates }}
+        TRUSTED_APPS: ${{ inputs.trusted-apps }}
+        TEAM_ID: ${{ inputs.team-id }}
+        PROFILE_IDS: ${{ inputs.profile-ids }}
+        PROFILE_ENVS: ${{ inputs.profile-envs }}
+        PROFILE_DIRS: ${{ inputs.profile-dirs }}
+        ASC_API_KEY: ${{ inputs.asc-api-key }}
+        ASC_KEY_ID_ENV: ${{ inputs.asc-key-id-env }}
+        ASC_ISSUER_ID_ENV: ${{ inputs.asc-issuer-id-env }}
+        ASC_PRIVATE_KEY_ENV: ${{ inputs.asc-private-key-env }}
+        ASC_BIN: ${{ inputs.asc-path }}
+        DEVELOPER_DIR_IN: ${{ inputs.developer-dir }}
+      run: bash "$GITHUB_ACTION_PATH/setup.sh"

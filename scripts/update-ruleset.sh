@@ -150,6 +150,33 @@ ci_mode() {  # <owner/repo> -> standard | custom | none
     | if $r == null then "standard" else ($r.ci // .defaults.ci // "standard") end' "$FLEET"
 }
 
+# The repo's `ruleset_audit` from fleet.json: empty (or `standard`) holds it
+# to the full fleet standard; `branch-cleanup` holds it only to what any repo
+# of these owners is held to — delete the branch on merge — exactly as if it
+# were not in fleet.json. That is nullnet-app/mcp-host-app: listed so its
+# stubs are under the drift sweep, audited as it was before it was listed.
+ruleset_audit() {  # <owner/repo> -> value, "" when unset
+  [ -f "$FLEET" ] || return 0
+  jq -r --arg repo "$1" '
+    ([.repos[] | select(.repo == $repo)][0]) as $r
+    | if $r == null then "" else ($r.ruleset_audit // .defaults.ruleset_audit // "") end' "$FLEET"
+}
+
+# The branch-cleanup-only audit: one header line, then its gap if any.
+# Returns 1 on a gap or a read error.
+branch_cleanup_audit() {  # <owner/repo> <why>
+  local settings found
+  if ! settings=$(gh api "repos/$1"); then
+    echo "$1: ERROR reading settings"; return 1
+  fi
+  found=$(jq -r 'if .delete_branch_on_merge == true then empty else "merged branches are not deleted" end' <<<"$settings")
+  if [ -z "$found" ]; then
+    echo "$1: ok ($2)"
+  else
+    echo "$1 ($2)"; printf '%s\n' "$found" | sed 's/^/  - /'; return 1
+  fi
+}
+
 # One line per gap between a repo and the standard; nothing when converged.
 gaps() {  # <owner/repo> <context> <ci-mode>
   local settings rulesets
@@ -170,6 +197,13 @@ gaps() {  # <owner/repo> <context> <ci-mode>
 if [ -n "$AUDIT" ]; then
   rc=0
   for repo in $REPOS; do
+    case "$(ruleset_audit "$repo")" in
+      ""|standard) ;;
+      branch-cleanup)
+        branch_cleanup_audit "$repo" "ruleset_audit: branch-cleanup — branch cleanup only" || rc=1
+        continue ;;
+      *) echo "$repo: ERROR ruleset_audit '$(ruleset_audit "$repo")' in fleet.json must be standard or branch-cleanup"; rc=1; continue ;;
+    esac
     ci=$(ci_mode "$repo")
     if ! ctx=$(gate_context "$repo"); then
       echo "$repo: ERROR reading the CI stub (gate context unknown, not assumed)"; rc=1; continue
@@ -186,8 +220,9 @@ if [ -n "$AUDIT" ]; then
     fi
   done
   # --all also sweeps every non-archived, non-fork repo of the owners that
-  # fleet.json names, for the ones it omits. mcp-host-app, workflows itself
-  # and four private tools were never listed, so nothing noticed they kept
+  # fleet.json names, for the ones it omits. Workflows itself, four private
+  # tools and (until it was listed with ruleset_audit: branch-cleanup)
+  # mcp-host-app were never listed, so nothing noticed they kept
   # merged branches (~500 dead head branches) while every fleet.json repo read
   # ok. They need not run the auto-review pipeline (no CI stub, no ruleset,
   # merge commits allowed), so the one standard held against them is the one
@@ -200,15 +235,7 @@ if [ -n "$AUDIT" ]; then
       fi
       for repo in $listed; do
         printf '%s\n' "$REPOS" | grep -qxF "$repo" && continue
-        if ! settings=$(gh api "repos/$repo"); then
-          echo "$repo: ERROR reading settings"; rc=1; continue
-        fi
-        found=$(jq -r 'if .delete_branch_on_merge == true then empty else "merged branches are not deleted" end' <<<"$settings")
-        if [ -z "$found" ]; then
-          echo "$repo: ok (not in fleet.json: branch cleanup only)"
-        else
-          rc=1; echo "$repo (not in fleet.json: branch cleanup only)"; printf '%s\n' "$found" | sed 's/^/  - /'
-        fi
+        branch_cleanup_audit "$repo" "not in fleet.json: branch cleanup only" || rc=1
       done
     done
   fi
@@ -216,6 +243,16 @@ if [ -n "$AUDIT" ]; then
 fi
 
 REPO="$REPOS"
+
+# A branch-cleanup repo is never converged on the fleet standard: --execute
+# would write the very ruleset its fleet.json entry says it is exempt from.
+case "$(ruleset_audit "$REPO")" in
+  ""|standard) ;;
+  branch-cleanup)
+    echo "$REPO is ruleset_audit: branch-cleanup in fleet.json — held to delete-branch-on-merge only, never converged here. Drop the key to hold it to the full standard." >&2
+    exit 2 ;;
+  *) echo "$REPO: ruleset_audit '$(ruleset_audit "$REPO")' in fleet.json must be standard or branch-cleanup" >&2; exit 2 ;;
+esac
 
 # Resolve the gate context first: an unreadable stub aborts here, before any
 # write, rather than after the settings PATCH.

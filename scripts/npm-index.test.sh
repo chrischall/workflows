@@ -87,6 +87,7 @@ run_step() {
        VERSION=2.28.0 PUBLISH_DIRS_FILE="$TMP/work/dirs.txt" \
        NPM_INDEX_TIMEOUT_SECONDS="${TIMEOUT:-600}" NPM_INDEX_POLL_SECONDS=0 \
        ATTEMPTS_UNTIL_PRESENT="${ATTEMPTS_UNTIL_PRESENT:-1}" \
+       WAIT_ALL="${WAIT_ALL:-false}" \
        bash -e "$TMP/wait.sh" ) > "$TMP/out" 2>&1
   STEP_RC=$?
   OUT="$(cat "$TMP/out")"
@@ -169,6 +170,33 @@ run_step
 grep -q 'application/vnd.npm.install-v1+json' "$TMP/call.log" \
   && ok "polls request the abbreviated packument" \
   || bad "polls request the abbreviated packument" "$(cat "$TMP/call.log")"
+
+# 8–10. `wait-for-npm: true` — the library release mode (release: library).
+#    A library ships no server.json, so the registry-scoped wait above would
+#    wait on nothing; the library stub turns it on to confirm its OWN publish,
+#    because nothing else in its release run would notice a version npm
+#    accepted and never served ("a green tag is not a green publish").
+#    So with it on: every published package is waited on, not only those with
+#    a server.json, and giving up FAILS the step — there is no later registry
+#    step to own the verdict.
+reset; export WAIT_ALL=true
+run_step
+grep -q 'no-server' "$TMP/call.log" \
+  && ok "wait-for-npm waits on a package with no server.json" \
+  || bad "wait-for-npm waits on a package with no server.json" "$(cat "$TMP/call.log")"
+[ "$STEP_RC" -eq 0 ] \
+  && ok "wait-for-npm: already-indexed versions exit 0" \
+  || bad "wait-for-npm: already-indexed versions exit 0" "rc=$STEP_RC out=$OUT"
+
+reset; export WAIT_ALL=true ATTEMPTS_UNTIL_PRESENT=999999 TIMEOUT=0
+run_step
+[ "$STEP_RC" -ne 0 ] \
+  && ok "wait-for-npm: a version npm never serves fails the step" \
+  || bad "wait-for-npm: a version npm never serves fails the step" "rc=$STEP_RC out=$OUT"
+grep -q '::error title=npm indexing timed out' <<<"$OUT" \
+  && ok "wait-for-npm: giving up is announced as an error" \
+  || bad "wait-for-npm: giving up is announced as an error" "$OUT"
+unset WAIT_ALL
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

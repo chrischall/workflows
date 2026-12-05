@@ -446,35 +446,14 @@ jobs:
           exit "$rc"
 
       # Status mode: flip ci-gated to the real outcome. `always()` so a failed
-      # build/test posts `failure` (merge stays blocked, and the checks UI
-      # explains why) instead of leaving a stale `pending`.
+      # or cancelled build/test still reports instead of leaving a stale
+      # `pending`. The report-ci-gated action holds the rest of the guard (it
+      # skips un-armed runs and forks, and reports a failed gate job as a
+      # failure even though this job's own status is then `success`).
       - name: Report ci-gated status
-        if: >-
-          always() && inputs.gate-mode == 'status' && github.event_name == 'pull_request' &&
-          (needs.gate.outputs.run == 'true' || needs.gate.result == 'failure')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          JOB_STATUS: ${{ job.status }}
-          GATE_RESULT: ${{ needs.gate.result }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          REPO: ${{ github.repository }}
-        run: |
-          # Fork PR: read-only token, so this POST would 403 and turn a
-          # legitimately green run red. The gate deliberately posted nothing
-          # either, so ci-gated stays unreported and the merge stays blocked.
-          if [ -n "$PR_HEAD_REPO" ] && [ "$PR_HEAD_REPO" != "$REPO" ]; then
-            echo "fork PR ($PR_HEAD_REPO) → not posting ci-gated (read-only token). The 'ci / ci' result above is the real one; the required ci-gated context stays unreported, so the merge stays blocked."
-            echo "To merge once you have reviewed this run, post the status yourself — that IS the maintainer decision this gate defers to:"
-            echo "  gh api repos/$REPO/statuses/$HEAD_SHA -f state=success -f context=ci-gated -f description='fork PR - CI verified by maintainer'"
-            echo "Then: gh pr merge <n> --squash. Note --admin does NOT bypass a repository RULESET, only its bypass_actors list does."
-            exit 0
-          fi
-          # GATE_RESULT first: when the gate job failed, every build step here
-          # was skipped, so this job's own status is `success` and would
-          # otherwise report a CI pass that never ran.
-          if [ "$GATE_RESULT" = "failure" ]; then STATE=failure; DESC="arm gate failed — see the gate job log";
-          elif [ "$JOB_STATUS" = "success" ]; then STATE=success; DESC="CI passed"; else STATE=failure; DESC="CI failed — see the ci / ci job log"; fi
-          gh api "repos/$REPO/statuses/$HEAD_SHA" \
-            -f state="$STATE" -f context=ci-gated -f description="$DESC" >/dev/null
-          echo "ci-gated → $STATE"
+        if: always() && inputs.gate-mode == 'status'
+        uses: chrischall/workflows/.github/actions/report-ci-gated@main
+        with:
+          run: ${{ needs.gate.outputs.run }}
+          gate-outcome: ${{ needs.gate.result }}
+          job-status: ${{ job.status }}

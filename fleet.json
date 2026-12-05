@@ -28,7 +28,10 @@
     "dependabot_groups": "",
     "dependabot_extra": "",
     "dependabot_extra_ignore": "",
-    "reusable_release": "true"
+    "reusable_release": "true",
+    "swift_timeout": "15",
+    "swift_lint_command": "swiftformat Sources Tests --lint",
+    "publish_environment": ""
   },
   "repos": [
     {
@@ -218,8 +221,7 @@
     },
     {
       "repo": "chrischall/opencode-copilot-plugin",
-      "ci": "custom",
-      "release": "custom",
+      "release": "library",
       "rereview_on_push": "true",
       "conventions_hint": "Reverse-engineered protocol client: AGENTS.md is the source of truth for why logic lives in the proxy rather than in opencode hooks — a change moving trimming back into an opencode hook needs evidence that hook now works. Prompt text in fenced.ts/plugin.ts must stay soft: no fake role turns, no shouted absolutes (M365's Disengaged filter tracks prompt shape). Never add code that deletes a Copilot Studio agent. Tests must never require network, credentials, or live M365. Access tokens must never be logged or echoed in an error.",
       "release_config": "none",
@@ -241,17 +243,16 @@
       "repo": "chrischall/mcp-utils",
       "conventions_hint": "Shared library: README.md documents the core-vs-optional-subpath module boundary; this package handles bearer tokens — error messages must never echo a credential; public API changes need tests.",
       "ci": "custom",
-      "release": "custom",
+      "release": "library",
       "release_config": "none"
     },
     {
       "repo": "chrischall/realty-mcp",
-      "ci": "custom",
-      "release_config": "none"
+      "release_config": "none",
+      "build_command": "npm run build --workspace=@chrischall/realty-core"
     },
     {
       "repo": "chrischall/fetchproxy",
-      "ci": "custom",
       "release": "custom",
       "release_config": "none"
     },
@@ -272,24 +273,27 @@
     },
     {
       "repo": "chrischall/swift-calendar-automation",
-      "ci": "custom",
+      "ci": "swift",
       "release": "custom",
       "dependabot": "swift",
-      "release_config": "none"
+      "release_config": "none",
+      "swift_timeout": "10"
     },
     {
       "repo": "chrischall/swift-mail-automation",
-      "ci": "custom",
+      "ci": "swift",
       "release": "custom",
       "dependabot": "swift",
-      "release_config": "none"
+      "release_config": "none",
+      "swift_timeout": "10"
     },
     {
       "repo": "chrischall/swift-notes-automation",
-      "ci": "custom",
+      "ci": "swift",
       "release": "custom",
       "dependabot": "swift",
-      "release_config": "none"
+      "release_config": "none",
+      "swift_timeout": "10"
     },
     {
       "repo": "chrischall/tripadvisor-mcp",
@@ -346,7 +350,7 @@
       "repo": "nullnet-app/nullnet",
       "pat_secret": "NULLNET_RELEASE_PAT",
       "ci": "none",
-      "release": "none",
+      "release": "custom",
       "dependabot": "none",
       "release_config": "none",
       "auto_merge_event": "pull_request_target"
@@ -416,10 +420,11 @@
     },
     {
       "repo": "chrischall/swift-photos-automation",
-      "ci": "custom",
+      "ci": "swift",
       "release": "custom",
       "dependabot": "swift",
-      "release_config": "none"
+      "release_config": "none",
+      "swift_lint_command": "swiftformat . --lint"
     },
     {
       "repo": "chrischall/vibo-mcp",
@@ -690,6 +695,26 @@
       "version_files": "src/version.ts",
       "bump_minor_pre_major": "true",
       "initial_version": "0.1.0"
+    },
+    {
+      "repo": "chrischall/nullnet-design-system",
+      "ci": "custom",
+      "release": "custom",
+      "release_config": "none",
+      "auto_merge_event": "pull_request_target"
+    },
+    {
+      "repo": "nullnet-app/mcp-host-app",
+      "pat_secret": "NULLNET_RELEASE_PAT",
+      "ci": "custom",
+      "release": "custom",
+      "conventions_hint": "Kotlin Multiplatform. The API client under shared/build/generated/openapi is GENERATED from a pinned contract — never review or suggest edits to it, and treat a change to contract/openapi.json as a contract bump (docs/CONTRACT.md), not a source edit.",
+      "dependabot": "gradle",
+      "dependabot_ignore": "kotlin-skie",
+      "dependabot_groups": "skie",
+      "release_config": "none",
+      "auto_merge_event": "pull_request_target",
+      "ruleset_audit": "branch-cleanup"
     }
   ]
 }

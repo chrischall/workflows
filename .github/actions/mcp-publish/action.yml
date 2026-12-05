@@ -42,6 +42,33 @@ inputs:
   publish-clawhub:
     required: false
     default: "true"
+  test-command:
+    description: >-
+      Run after the build, before anything is published (e.g. `npm test`).
+      Empty skips it. The library release mode (`release: library` in
+      fleet.json) sets it, so a library ships nothing its own suite fails on —
+      the hand-rolled library stubs this replaced all ran their tests here.
+    required: false
+    default: ""
+  wait-for-npm:
+    description: >-
+      "true" waits until npm SERVES every package this run published — not
+      only those the MCP Registry will submit — and FAILS the step if one never
+      appears. For a release with no registry step after it (a library), this
+      is the only thing in the run that notices a publish npm accepted but
+      never indexed. Default "false" keeps the registry-scoped, warn-only wait.
+    required: false
+    default: "false"
+  mcpb-include:
+    description: >-
+      Extra paths for the .mcpb, one per line, relative to each package dir (a
+      directory brings its whole tree). Only used when the package has NO
+      .mcpbignore: then the bundle is an allowlist — manifest.json,
+      package.json, the manifest's server.entry_point, LICENSE, the icons and
+      screenshots the manifest names, and these. A manifest can declare the
+      same in _meta["io.github.chrischall/mcp-publish"].mcpb_include.
+    required: false
+    default: ""
   clawhub-token:
     description: ClawHub token; skipped when empty
     required: false
@@ -67,6 +94,16 @@ runs:
       run: npm ci
     - shell: bash
       run: npm run build
+
+    # From the caller's workflow file, so as trusted as the steps around it;
+    # passed through env + eval rather than interpolated into `run:` so the
+    # value is never parsed as part of this step's own script.
+    - name: Test
+      if: inputs.test-command != ''
+      shell: bash
+      env:
+        TEST_COMMAND: ${{ inputs.test-command }}
+      run: eval "$TEST_COMMAND"
 
     - name: Resolve names
       shell: bash
@@ -238,9 +275,17 @@ runs:
           echo "Resolved $COUNT publishable package dir(s):"; sed 's/^/  /' "$OUT"
         fi
 
+    # A package with its own .mcpbignore packs in place, exactly as it always
+    # has. Without one, stage-mcpb.sh copies an allowlist (manifest.json,
+    # package.json, the manifest's entry point, LICENSE, the icons/screenshots
+    # it names, plus mcpb-include and the manifest's
+    # _meta["io.github.chrischall/mcp-publish"].mcpb_include) into a temp dir
+    # and that dir is packed — so deleting a repo's .mcpbignore is the opt-in.
     - name: Build .mcpb bundle
       if: inputs.publish-mcpb == 'true'
       shell: bash
+      env:
+        MCPB_INCLUDE: ${{ inputs.mcpb-include }}
       run: |
         # One .mcpb per package that ships a manifest.json, collected at the
         # workspace root as <pkg>-<version>.mcpb for the attach step to glob.
@@ -264,6 +309,12 @@ runs:
             # the single-package (".") case NAME is the unscoped repo name, so
             # this is a no-op and the asset filename is unchanged.
             SAFE=$(printf '%s' "$NAME" | sed 's#^@##; s#/#-#g')
+            if [ ! -f .mcpbignore ]; then
+              # Explicit exits: errexit is off in this subshell (see below).
+              STAGE=$(mktemp -d "$RUNNER_TEMP/mcpb-stage.XXXXXX") || exit 1
+              "$GITHUB_ACTION_PATH/stage-mcpb.sh" . "$STAGE" || exit 1
+              cd "$STAGE" || exit 1
+            fi
             # Checked explicitly rather than left to `set -e`: this subshell is
             # the left operand of `|| rc=1`, and bash disables errexit inside a
             # tested context. A failing pack therefore did NOT abort here — `mv`
@@ -367,8 +418,10 @@ runs:
     # Deliberately queries the registry over HTTP rather than `npm view`: npm
     # answers from its own cache, which is the very staleness being waited out.
     - name: Wait for npm to index published versions
-      if: inputs.publish-npm == 'true' && inputs.publish-registry == 'true' && steps.registry-check.outputs.present == 'true'
+      if: inputs.publish-npm == 'true' && (inputs.wait-for-npm == 'true' || (inputs.publish-registry == 'true' && steps.registry-check.outputs.present == 'true'))
       shell: bash
+      env:
+        WAIT_ALL: ${{ inputs.wait-for-npm }}
       run: |
         # One shared budget for the whole wait, not per package: what matters is
         # that the registry step starts soon after npm is ready, and packages
@@ -379,10 +432,13 @@ runs:
         deadline=$(( SECONDS + BUDGET ))
 
         # Only the packages the registry step will actually submit need to be
-        # readable; a package with no server.json is never validated.
+        # readable; a package with no server.json is never validated. With
+        # wait-for-npm, every published package is the point: the wait IS the
+        # publish check, so none may be skipped.
+        failed=0
         while IFS= read -r dir; do
           [ -n "$dir" ] || continue
-          [ -f "$dir/server.json" ] || continue
+          [ -f "$dir/server.json" ] || [ "$WAIT_ALL" = true ] || continue
           PKG=$(node -p "require('$PWD/$dir/package.json').name")
           # A scoped name's slash must be percent-encoded in the registry path.
           URL="https://registry.npmjs.org/${PKG//\//%2f}"
@@ -400,9 +456,16 @@ runs:
             -H 'Accept: application/vnd.npm.install-v1+json' "$URL" 2>/dev/null \
             | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.exit(JSON.parse(s).versions?.[process.argv[1]]?0:1)}catch{process.exit(1)}})' "$VERSION"; do
             if [ "$SECONDS" -ge "$deadline" ]; then
-              # Deliberately not fatal. The registry step is the single authority
-              # on registry success, and failing here would replace its precise
-              # error with a vaguer one for no gain.
+              # wait-for-npm: fatal. Nothing later in the run checks npm, so a
+              # warning here would be a green release with nothing installable.
+              if [ "$WAIT_ALL" = true ]; then
+                echo "::error title=npm indexing timed out::${PKG}@${VERSION} was not readable on npm before the ${BUDGET}s budget ran out"
+                failed=1
+                break
+              fi
+              # Otherwise deliberately not fatal. The registry step is the single
+              # authority on registry success, and failing here would replace its
+              # precise error with a vaguer one for no gain.
               echo "::warning title=npm indexing timed out::${PKG}@${VERSION} was not readable on npm before the ${BUDGET}s budget ran out; the MCP Registry publish may 404"
               break
             fi
@@ -410,6 +473,7 @@ runs:
             sleep "$INTERVAL"
           done
         done < "$PUBLISH_DIRS_FILE"
+        exit "$failed"
 
     - name: Install mcp-publisher
       if: inputs.publish-registry == 'true' && steps.registry-check.outputs.present == 'true'

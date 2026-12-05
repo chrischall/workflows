@@ -1,0 +1,39 @@
+name: Apple build number
+description: >-
+  Resolve the fleet's Apple build number (CFBundleVersion) as
+  run_number*100 + run_attempt — strictly increasing across runs and re-runs,
+  so App Store Connect never sees a repeated build (ITMS-90189). Optionally
+  normalises a marketing version (strips a leading "v", requires X.Y.Z).
+  Note: run_number belongs to the CALLING workflow file, so renaming or
+  deleting that file resets it — pass build-number explicitly once if so.
+
+inputs:
+  build-number:
+    description: Explicit override (positive integer). Blank = run_number*100 + run_attempt.
+    required: false
+    default: ""
+  marketing-version:
+    description: Optional marketing version, e.g. v1.2.3 or 1.2.3. Blank = no `marketing` output.
+    required: false
+    default: ""
+
+outputs:
+  build:
+    description: The resolved build number.
+    value: ${{ steps.resolve.outputs.build }}
+  marketing:
+    description: The marketing version without a leading "v" (only when marketing-version was given).
+    value: ${{ steps.resolve.outputs.marketing }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve build number
+      id: resolve
+      shell: bash
+      env:
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        BUILD_IN: ${{ inputs.build-number }}
+        MARKETING_IN: ${{ inputs.marketing-version }}
+      run: bash "$GITHUB_ACTION_PATH/build-number.sh"

@@ -323,6 +323,43 @@ bash "$ROOT/scripts/update-ruleset.sh" FAKE/noci --execute > "$TMP/out" 2>&1; rc
   && ok "K2: a converged ci: none repo gets no write at all, and the waiver is printed" \
   || bad "K2: a converged ci: none repo gets no write at all, and the waiver is printed" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
 
+# --- R: `ruleset_audit: branch-cleanup` — a fleet repo held to branch cleanup only
+# nullnet-app/mcp-host-app was kept out of fleet.json so the audit would hold
+# it to delete-branch-on-merge only, which also kept its stubs out of the
+# drift sweep. The flag lets it join fleet.json (stubs watched) while the
+# audit keeps exactly its out-of-fleet treatment — and --execute, which would
+# rewrite its rulesets to the fleet standard, refuses it outright.
+fixture hostapp "$GOOD_SETTINGS" '[]'
+fixture hostappdirty '{"allow_auto_merge":true,"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"delete_branch_on_merge":false}' '[]'
+jq '.repos += [{repo: "FAKE/hostapp", ci: "custom", ruleset_audit: "branch-cleanup"},
+               {repo: "FAKE/hostappdirty", ruleset_audit: "branch-cleanup"},
+               {repo: "FAKE/rabad", ruleset_audit: "skip"}]' "$ROOT/fleet.json" > "$ROOT/fleet.tmp" && mv "$ROOT/fleet.tmp" "$ROOT/fleet.json"
+rm -f "$TMP/writes"
+bash "$ROOT/scripts/update-ruleset.sh" FAKE/hostapp --audit > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$TMP/writes" ] \
+   && grep -q '^FAKE/hostapp: ok (ruleset_audit: branch-cleanup — branch cleanup only)$' "$TMP/out" \
+  && ok "R: a branch-cleanup repo with no ruleset audits ok — no ruleset, CI or squash gaps" \
+  || bad "R: a branch-cleanup repo with no ruleset audits ok — no ruleset, CI or squash gaps" "rc=$rc out: $(cat "$TMP/out")"
+bash "$ROOT/scripts/update-ruleset.sh" FAKE/hostappdirty --audit > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q '^FAKE/hostappdirty (ruleset_audit: branch-cleanup — branch cleanup only)$' "$TMP/out" \
+   && grep -q 'merged branches are not deleted' "$TMP/out" && [ "$(grep -c '^  - ' "$TMP/out")" = 1 ] \
+  && ok "R2: a branch-cleanup repo is still held to delete-branch-on-merge, and only that" \
+  || bad "R2: a branch-cleanup repo is still held to delete-branch-on-merge, and only that" "rc=$rc out: $(cat "$TMP/out")"
+rm -f "$TMP/writes"
+bash "$ROOT/scripts/update-ruleset.sh" FAKE/hostapp --execute > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 2 ] && [ ! -e "$TMP/writes" ] && grep -q 'ruleset_audit: branch-cleanup' "$TMP/out" \
+  && ok "R3: --execute refuses a branch-cleanup repo and writes nothing" \
+  || bad "R3: --execute refuses a branch-cleanup repo and writes nothing" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
+bash "$ROOT/scripts/update-ruleset.sh" FAKE/rabad --audit > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q "^FAKE/rabad: ERROR ruleset_audit 'skip'" "$TMP/out" \
+  && ok "R4: an unknown ruleset_audit value is an error, not a silent full or partial audit" \
+  || bad "R4: an unknown ruleset_audit value is an error, not a silent full or partial audit" "rc=$rc out: $(cat "$TMP/out")"
+bash "$ROOT/scripts/update-ruleset.sh" --audit --all > "$TMP/out" 2>&1; rc=$?
+[ "$(grep -c '^FAKE/hostapp[: ]' "$TMP/out")" = 1 ] \
+   && grep -q '^FAKE/hostapp: ok (ruleset_audit: branch-cleanup — branch cleanup only)$' "$TMP/out" \
+  && ok "R5: --audit --all reports a branch-cleanup repo once, with its reduced standard" \
+  || bad "R5: --audit --all reports a branch-cleanup repo once, with its reduced standard" "rc=$rc out: $(cat "$TMP/out")"
+
 # --- L: bypass actors survive the PUT ---------------------------------------
 # The PUT replaces the whole ruleset; a projection that omits bypass_actors
 # silently strips them on every run, including a no-op one.

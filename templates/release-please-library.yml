@@ -1,0 +1,78 @@
+name: release-please
+
+# Thin stub for an npm LIBRARY — a package with no skill, .mcpb or MCP
+# Registry entry (`release: library` in chrischall/workflows' fleet.json).
+# release-please runs in chrischall/workflows' reusable-release-please.yml,
+# which also decides whether and what to publish. The publish job stays in
+# THIS file because npm trusted publishing binds provenance to this repo's own
+# workflow identity via OIDC; its steps are the mcp-publish composite action
+# with every MCP-only artifact switched off.
+#
+# A green tag does not mean a green publish. The publish job waits until npm
+# actually serves the version it published (`wait-for-npm`) and fails if npm
+# never does, so a publish npm accepted but never indexed turns this run red
+# instead of passing silently.
+#
+# The release PR ships via `release-ready`: adding it starts the auto-review,
+# and a passing review arms `ready-to-merge` → deferred CI → auto-merge.
+
+on:
+  push:
+    branches: [main]
+  # `republish_tag` re-fires the publish job for a tag that ALREADY EXISTS —
+  # for a release whose tag and GitHub Release were cut but whose publish never
+  # ran (chrischall/workflows#283). Blank on the ordinary path.
+  workflow_dispatch:
+    inputs:
+      republish_tag:
+        description: 'Existing tag to re-publish (e.g. v1.2.3). Blank = skip publish.'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    uses: chrischall/workflows/.github/workflows/reusable-release-please.yml@main
+    with:
+      republish_tag: ${{ inputs.republish_tag }}
+    secrets:
+      release_pat: ${{ secrets.__PAT_SECRET__ }}
+
+  publish:
+    needs: release-please
+    # Bound to main as well as gated on `publish`: a `republish_tag` dispatch
+    # runs THIS file as it exists on the dispatching ref, so without the guard a
+    # branch could rewrite the job and publish under this workflow's
+    # trusted-publisher identity. A republish is dispatched from main; the tag
+    # it publishes is still whatever `republish_tag` names.
+    if: needs.release-please.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    environment: __PUBLISH_ENVIRONMENT__
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write    # npm provenance (OIDC)
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+
+      - uses: chrischall/workflows/.github/actions/mcp-publish@main
+        with:
+          version: ${{ needs.release-please.outputs.version }}
+          tag-name: ${{ needs.release-please.outputs.tag }}
+          node-version: "__NODE_VERSION__"
+          test-command: __TEST_COMMAND__
+          publish-skill: "false"
+          publish-mcpb: "false"
+          publish-registry: "false"
+          publish-clawhub: "false"
+          wait-for-npm: "true"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
