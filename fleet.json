@@ -454,7 +454,7 @@
       "release_config": "none",
       "lockfix": "gradle-verify",
       "java_version": "25",
-      "lockfix_gradle_tasks": "-Pallotmint.iosKlibs :shared:build :backend:build :androidApp:build :androidApp:bundleRelease :shared:jsBrowserProductionLibraryDistribution :backend:collectReachabilityMetadata :backend:nativeCompileClasspathJar",
+      "lockfix_gradle_tasks": "-Pallotmint.iosKlibs :shared:build :backend:build :androidApp:build :androidApp:bundleRelease :shared:jsBrowserProductionLibraryDistribution :backend:collectReachabilityMetadata :backend:nativeCompileClasspathJar :backend:dependencies",
       "auto_merge_event": "pull_request_target"
     },
     {
