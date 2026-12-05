@@ -1883,7 +1883,7 @@ done
 # regen that misses checksums CI then fails on. The list is allotmint's
 # CLAUDE.md regen command minus the Mac-only XCFramework task, which cannot run
 # on ubuntu; -Pallotmint.iosKlibs declares the iOS targets on Linux instead.
-MM_TASKS='-Pallotmint.iosKlibs :shared:build :backend:build :androidApp:build :androidApp:bundleRelease :shared:jsBrowserProductionLibraryDistribution :backend:collectReachabilityMetadata :backend:nativeCompileClasspathJar'
+MM_TASKS='-Pallotmint.iosKlibs :shared:build :backend:build :androidApp:build :androidApp:bundleRelease :shared:jsBrowserProductionLibraryDistribution :backend:collectReachabilityMetadata :backend:nativeCompileClasspathJar :backend:dependencies'
 for spec in lockfix=gradle-verify java_version=25 "lockfix_gradle_tasks=$MM_TASKS"; do
   k="${spec%%=*}"; want="${spec#*=}"
   got=$(jq -r --arg k "$k" '.repos[] | select(.repo == "nullnet-app/allotmint") | .[$k] // empty' "$HERE/fleet.json")
