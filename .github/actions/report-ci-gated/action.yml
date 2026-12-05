@@ -9,9 +9,13 @@ description: >
       if: always()
       uses: chrischall/workflows/.github/actions/report-ci-gated@main
       with:
-        run: ${{ steps.gate.outputs.run }}
-        gate-outcome: ${{ steps.gate.outcome }}
-        job-status: ${{ job.status }}
+        run: <steps.gate.outputs.run>
+        gate-outcome: <steps.gate.outcome>
+        job-status: <job.status>
+
+  A <name> value above stands for that expression in the usual dollar-brace
+  wrapper: an action's description cannot carry one literally, since GitHub
+  evaluates it when it loads the action and fails every caller's job.
 
   (A two-job caller like reusable-mcp-ci.yml passes `needs.gate.outputs.run`
   and `needs.gate.result` instead.) The job needs `permissions: statuses:

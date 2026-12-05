@@ -11,7 +11,11 @@ description: >
       uses: chrischall/workflows/.github/actions/fly-builder-wait@main
       with:
         repos: nullnet-app/curtaincall
-        token: ${{ secrets.NULLNET_RELEASE_PAT }}
+        token: <secrets.NULLNET_RELEASE_PAT>
+
+  A <name> value above stands for that expression in the usual dollar-brace
+  wrapper: an action's description cannot carry one literally, since GitHub
+  evaluates it when it loads the action and fails every caller's job.
 
   Never blocks a release: it waits at most `max-wait-seconds` and FAILS OPEN
   (a warning, then proceed) on no token or any API error. Keep the step
