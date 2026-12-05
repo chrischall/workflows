@@ -22,6 +22,10 @@ name: Fleet drift check
 # human, and as a warning on a green run it hid 8 of the fleet's repos from
 # every daily sweep for months. Exit 3 rather than 1 keeps "the fleet drifted"
 # distinguishable from "the sweep could not see the fleet".
+#
+# A second, report-only step audits every repo's action pins against
+# scripts/pin-policy.sh into its own marker issue; it never changes the run's
+# colour.
 
 on:
   schedule:
@@ -166,4 +170,99 @@ jobs:
             echo "Clean sweep — closed drift issue #$EXISTING."
           else
             echo "Clean sweep across ${ok} repos."
+          fi
+
+      # Report-only, and after the drift step whatever its colour: the fleet's
+      # action-pin policy (scripts/pin-policy.sh — exact release tags for
+      # third-party actions, chrischall/workflows on @main, never a SHA) was
+      # enforced only in this repo's own CI, so 14 repos carried 82 floating
+      # major pins (@v4) by 2026-12-05. Findings go to their own marker issue,
+      # never the drift issue, so neither can close the other. It does not fail
+      # the run: the drift step owns the run's colour.
+      - name: Audit action pins fleet-wide (report-only)
+        if: ${{ !cancelled() }}
+        env:
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
+          NULLNET_RELEASE_PAT: ${{ secrets.NULLNET_RELEASE_PAT }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          offending=(); unchecked=(); ok=0; total=0
+          : > /tmp/pins-details.md
+          for repo in $(jq -r '.repos[].repo' fleet.json); do
+            secret_name=$(jq -r --arg r "$repo" \
+              '(.repos[] | select(.repo == $r) | .pat_secret) // .defaults.pat_secret' fleet.json)
+            token="${!secret_name:-}"
+            if [ -z "$token" ]; then
+              unchecked+=("$repo"); continue
+            fi
+            code=0
+            out=$(GH_TOKEN="$token" scripts/pin-policy.sh --repo "$repo" 2>&1) || code=$?
+            case "$code" in
+              0) ok=$((ok+1)) ;;
+              1) offending+=("$repo")
+                 n=$(printf '%s\n' "$out" | grep -c .)
+                 total=$((total+n))
+                 {
+                   echo "<details><summary><code>$repo</code> — $n pin(s)</summary>"
+                   echo
+                   echo '```'
+                   echo "$out"
+                   echo '```'
+                   echo "</details>"
+                   echo
+                 } >> /tmp/pins-details.md ;;
+              *) unchecked+=("$repo")
+                 echo "::warning::could not audit action pins in $repo (exit $code): $(printf '%s' "$out" | head -1)" ;;
+            esac
+          done
+
+          {
+            echo "## Action-pin policy"
+            echo "clean: $ok · offending: ${#offending[@]} repo(s), $total pin(s) · unchecked: ${#unchecked[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          MARKER="<!-- fleet-pin-policy-report -->"
+          EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --paginate \
+            --jq "[.[] | select(.pull_request == null) | select(.body != null and (.body | contains(\"$MARKER\"))) | .number][0] // empty" \
+            | grep . | head -n1 || true)
+          TITLE="Action-pin policy: $total pin(s) in ${#offending[@]} repo(s) break the fleet policy"
+
+          if [ "${#offending[@]}" -gt 0 ]; then
+            {
+              echo "$MARKER"
+              echo
+              echo "\`scripts/pin-policy.sh\` found **$total** \`uses:\` ref(s) in **${#offending[@]}** repo(s) that break the fleet's action-pin policy ([run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}))."
+              echo
+              echo "The policy: third-party actions on an exact release tag (\`@v5.0.0\`), \`chrischall/workflows\` on \`@main\`, never a commit SHA. Reasons: \`major\` (moving major/minor tag, e.g. \`@v4\`), \`branch\`, \`sha\`, \`workflows-not-main\`. Report-only: this issue is rewritten by the daily sweep and closed by the first fully clean one."
+              echo
+              cat /tmp/pins-details.md
+              if [ "${#unchecked[@]}" -gt 0 ]; then
+                echo "Not audited this run (no usable token, or an API error): ${unchecked[*]}"
+              fi
+            } > /tmp/pins-issue-full.md
+            head -c 60000 /tmp/pins-issue-full.md > /tmp/pins-issue-body.md
+            if [ -n "$EXISTING" ]; then
+              gh issue edit "$EXISTING" --repo "$GITHUB_REPOSITORY" \
+                --title "$TITLE" --body-file /tmp/pins-issue-body.md >/dev/null
+              echo "Updated pin-policy issue #$EXISTING."
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" \
+                --title "$TITLE" --body-file /tmp/pins-issue-body.md
+            fi
+            echo "::warning::$total action pin(s) in ${#offending[@]} repo(s) break the fleet policy — see the pin-policy issue"
+            exit 0
+          fi
+
+          if [ "${#unchecked[@]}" -gt 0 ]; then
+            # A partial audit never closes the issue: unaudited is not clean.
+            echo "No violations in the ${ok} repos audited; ${#unchecked[@]} not audited."
+            exit 0
+          fi
+
+          if [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --repo "$GITHUB_REPOSITORY" \
+              --comment "Scheduled action-pin audit came back clean across all ${ok} repos." >/dev/null
+            echo "Clean audit — closed pin-policy issue #$EXISTING."
+          else
+            echo "Clean action-pin audit across ${ok} repos."
           fi

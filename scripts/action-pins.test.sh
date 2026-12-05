@@ -55,17 +55,16 @@ fi
 # One exception: superfly/flyctl-actions tags its releases MAJOR.MINOR only
 # (`1.6`, no patch), so that is its exact form; its `1` is still a major tag.
 # Prints the offending `uses:` value, or nothing when the ref is acceptable.
+# The classifier lives in scripts/pin-policy.sh, shared with the daily
+# fleet-wide audit (fleet-drift.yml), so this repo and the fleet are held to
+# the same rule by the same code.
+# shellcheck source=scripts/pin-policy.sh
+. scripts/pin-policy.sh
 branch_ref() {
-  printf '%s\n' "$1" | sed -nE 's/^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*["'\'']?([^[:space:]"'\''#]+)["'\'']?.*/\2/p' | while read -r ref; do
-    case "$ref" in ./*|docker://*|'${{'*) continue ;; esac
-    case "$ref" in *@*) ;; *) continue ;; esac
-    owner="${ref%%/*}"; version="${ref##*@}"
-    [ "$owner" = chrischall ] && continue
-    exact='^v?[0-9]+\.[0-9]+\.[0-9]+$'
-    case "$ref" in superfly/flyctl-actions*@*) exact='^v?[0-9]+\.[0-9]+$' ;; esac
-    printf '%s\n' "$version" | grep -Eq "$exact" && continue
-    printf '%s\n' "$ref"
-  done
+  local ref; ref="$(pin_ref_of "$1")"
+  [ -n "$ref" ] || return 0
+  [ -n "$(pin_violation "$ref")" ] && printf '%s\n' "$ref"
+  return 0
 }
 
 for line in \

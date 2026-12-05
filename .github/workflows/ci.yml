@@ -124,6 +124,13 @@ jobs:
         # must name an exact version (fleet-audit#285).
         run: bash scripts/action-pins.test.sh
 
+      - name: fleet action-pin audit unit tests
+        # scripts/pin-policy.sh is the classifier action-pins.test.sh sources
+        # AND the daily fleet-drift sweep runs against every fleet repo. Its
+        # failure mode is a report that says "clean" about a repo it never
+        # read, so the API-error and missing-dir rows are exit 2, not 0.
+        run: bash scripts/pin-policy.test.sh
+
       - name: release-message drift tripwire
         # The same two pieces of knowledge — which text GitHub commits, and
         # which commit types matter — exist in BOTH reusable-pr-auto-review.yml
