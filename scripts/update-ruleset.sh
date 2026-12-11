@@ -96,14 +96,16 @@ gate_context() {  # <owner/repo> -> context; fails on an unreadable stub
 # and every merge method ON; the fleet squash-merges only (the PR title is the
 # release decision) and deletes the branch on merge.
 #
-# The squash commit takes the PR title and body (#400). GitHub's default,
-# COMMIT_OR_PR_TITLE, squashes a single-commit PR under its COMMIT subject, so
-# the release decision moved from the title to the commit without anyone
-# seeing: nullnet-app/encore-ios#39 was titled `fix(android): …`, its one
-# commit said `refactor(android)!: …`, and it shipped 0.5.0 -> 1.0.0. PR_BODY
-# is what the half of the fleet already on PR_TITLE uses (GitHub allows
-# COMMIT_OR_PR_TITLE only with COMMIT_MESSAGES, so both are set together).
-SETTINGS_WANT='{"allow_auto_merge":true,"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"delete_branch_on_merge":true,"squash_merge_commit_title":"PR_TITLE","squash_merge_commit_message":"PR_BODY"}'
+# The squash commit is the PR title alone (#400): the title is the release
+# decision. GitHub's default, COMMIT_OR_PR_TITLE, squashes a single-commit PR
+# under its COMMIT subject, so the decision moved from the title to the commit
+# without anyone seeing: nullnet-app/encore-ios#39 was titled `fix(android): …`,
+# its one commit said `refactor(android)!: …`, and it shipped 0.5.0 -> 1.0.0.
+# The body is BLANK (owner decision 2026-12-11) rather than PR_BODY: release-
+# please reads the body too, so a `BREAKING CHANGE:` line or a `feat: …` bullet
+# in a PR description would bump a release the title never asked for. (GitHub
+# allows COMMIT_OR_PR_TITLE only with COMMIT_MESSAGES, so both are set together.)
+SETTINGS_WANT='{"allow_auto_merge":true,"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"delete_branch_on_merge":true,"squash_merge_commit_title":"PR_TITLE","squash_merge_commit_message":"BLANK"}'
 SETTINGS_GAPS='def settings_gaps($s; $want):
   (if $s.allow_auto_merge != $want.allow_auto_merge then "auto-merge disabled: the pipeline arms PRs that never merge" else empty end),
   (if $s.allow_squash_merge != $want.allow_squash_merge then "squash merge disabled" else empty end),
@@ -111,7 +113,7 @@ SETTINGS_GAPS='def settings_gaps($s; $want):
   (if $s.allow_rebase_merge != $want.allow_rebase_merge then "rebase merges allowed (fleet is squash-only)" else empty end),
   (if $s.delete_branch_on_merge != $want.delete_branch_on_merge then "merged branches are not deleted" else empty end),
   (if $s.squash_merge_commit_title != $want.squash_merge_commit_title then "squash title is \($s.squash_merge_commit_title // "unreadable"), not PR_TITLE: a single-commit PR squashes under its commit subject, which then decides the release" else empty end),
-  (if $s.squash_merge_commit_message != $want.squash_merge_commit_message then "squash body is \($s.squash_merge_commit_message // "unreadable"), not PR_BODY" else empty end);'
+  (if $s.squash_merge_commit_message != $want.squash_merge_commit_message then "squash body is \($s.squash_merge_commit_message // "unreadable"), not BLANK: release-please reads the body, so a line in it can bump the release" else empty end);'
 
 # The rules every repo needs beside the status check. Zero approvals: the
 # auto-review pipeline is the reviewer, and a human approval requirement
@@ -274,7 +276,7 @@ SETTINGS=$(gh api "repos/$REPO")
 MISSING=$(jq -rn --argjson s "$SETTINGS" --argjson want "$SETTINGS_WANT" \
   '$want | to_entries[] | select($s[.key] != .value) | "\(.key)=\(.value)"')
 if [ -z "$MISSING" ]; then
-  echo "$REPO merge settings already converged (auto-merge on, squash-only under the PR title and body, delete branch on merge)."
+  echo "$REPO merge settings already converged (auto-merge on, squash-only under the PR title alone, delete branch on merge)."
 else
   echo "$REPO merge settings to set: $(echo "$MISSING" | tr '\n' ' ')"
   if [ -n "$EXECUTE" ]; then
