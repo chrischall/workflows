@@ -95,7 +95,7 @@ jobs:
       # tag moves. A caller's github-actions ecosystem cannot see an action it
       # no longer names, so that file is the only thing that will. Never a
       # commit SHA (scripts/action-pins.test.sh).
-      - uses: googleapis/release-please-action@v5.0.0
+      - uses: googleapis/release-please-action@v5.0.2
         id: release
         if: inputs.republish_tag == ''
         with:
