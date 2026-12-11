@@ -78,7 +78,7 @@ case "$path" in
     if [ -d "$fx" ]; then body="$(cat "$fx/rulesets.json")"; else body='[{"id":7,"target":"branch"}]'; fi ;;
   repos/*)
     if [ -d "$fx" ]; then body="$(cat "$fx/repo.json")"; else
-      body='{"allow_auto_merge":true,"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"delete_branch_on_merge":true}'; fi ;;
+      body='{"allow_auto_merge":true,"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"delete_branch_on_merge":true,"squash_merge_commit_title":"PR_TITLE","squash_merge_commit_message":"PR_BODY"}'; fi ;;
   *) echo "unexpected gh api $path" >&2; exit 2 ;;
 esac
 if [ -n "$filter" ]; then printf '%s' "$body" | jq -r "$filter"; else printf '%s\n' "$body"; fi
@@ -157,8 +157,8 @@ fixture() {  # fixture <name> <repo.json> <rulesets list> [<id> <ruleset json>].
   printf 'jobs:\n  ci:\n    uses: chrischall/workflows/.github/workflows/reusable-mcp-ci.yml@main\n    with:\n      gate-mode: status\n' > "$dir/ci.yml"
   while [ $# -gt 0 ]; do printf '%s\n' "$2" > "$dir/ruleset-$1.json"; shift 2; done
 }
-THIN_SETTINGS='{"allow_auto_merge":false,"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true,"delete_branch_on_merge":false}'
-GOOD_SETTINGS='{"allow_auto_merge":true,"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"delete_branch_on_merge":true}'
+THIN_SETTINGS='{"allow_auto_merge":false,"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true,"delete_branch_on_merge":false,"squash_merge_commit_title":"COMMIT_OR_PR_TITLE","squash_merge_commit_message":"COMMIT_MESSAGES"}'
+GOOD_SETTINGS='{"allow_auto_merge":true,"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"delete_branch_on_merge":true,"squash_merge_commit_title":"PR_TITLE","squash_merge_commit_message":"PR_BODY"}'
 rs() {  # rs <id> <name> <rules JSON array> [<enforcement>] [<include JSON array>]
   jq -nc --argjson id "$1" --arg name "$2" --argjson rules "$3" --arg enf "${4:-active}" --argjson inc "${5:-[\"~DEFAULT_BRANCH\"]}" \
     '{id: $id, name: $name, target: "branch", enforcement: $enf, conditions: {ref_name: {include: $inc, exclude: []}}, rules: $rules}'
@@ -197,7 +197,7 @@ want='{"types":["deletion","non_fast_forward","pull_request","required_status_ch
   && ok "F: a repo with no ruleset gets deletion + force-push + pull request + ci-gated, squash-only, active on the default branch" \
   || bad "F: a repo with no ruleset gets deletion + force-push + pull request + ci-gated, squash-only, active on the default branch" "got $got want $want; writes: $(cat "$TMP/writes" 2>/dev/null)"
 patch=$(grep '^PATCH repos/FAKE/bare' "$TMP/writes" 2>/dev/null | tr ' ' '\n' | grep -F '=' | sort | tr '\n' ' ')
-want='allow_auto_merge=true allow_merge_commit=false allow_rebase_merge=false delete_branch_on_merge=true '
+want='allow_auto_merge=true allow_merge_commit=false allow_rebase_merge=false delete_branch_on_merge=true squash_merge_commit_message=PR_BODY squash_merge_commit_title=PR_TITLE '
 [ "$patch" = "$want" ] && ok "F2: the merge policy PATCH sets exactly the settings that differ from the standard" \
   || bad "F2: the merge policy PATCH sets exactly the settings that differ from the standard" "got '$patch' want '$want'"
 
@@ -205,7 +205,7 @@ want='allow_auto_merge=true allow_merge_commit=false allow_rebase_merge=false de
 rm -f "$TMP/put.json" "$TMP/writes"
 bash "$HERE/scripts/update-ruleset.sh" FAKE/thin --audit > "$TMP/out" 2>&1; rc=$?
 missing=""
-for needle in 'auto-merge' 'merge commits' 'rebase' 'not deleted' 'force-push' 'pull request' "'ci-gated'" "ci / ci"; do
+for needle in 'auto-merge' 'merge commits' 'rebase' 'not deleted' 'commit subject' 'squash body' 'force-push' 'pull request' "'ci-gated'" "ci / ci"; do
   grep -q -- "$needle" "$TMP/out" || missing="$missing [$needle]"
 done
 if [ "$rc" = 1 ] && [ ! -e "$TMP/writes" ] && [ -z "$missing" ] && ! grep -q 'blocks deletion' "$TMP/out"; then
