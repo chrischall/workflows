@@ -266,6 +266,15 @@ review describing code it no longer contains — that is how
 `opencode-copilot-plugin#7` merged. Setting the input re-runs the review on
 `synchronize`, at the cost of a review per push.
 
+Without it, a push after the label is left unarmed on purpose: the sweep skips
+a head newer than its label, and nothing else re-arms it. So
+`reusable-auto-merge.yml` says so on the PR (#409): one marker comment after
+the push, saying either that the new commit will merge unreviewed (auto-merge
+still on) or that the PR will not merge on its own (auto-merge off), and how to
+go on: comment `/auto-review`, or re-apply `ready-to-merge` to arm without a
+re-review. The comment goes when the label is applied again; a PR whose label a
+re-review removed gets none.
+
 It is opt-in per repo, off by default, and recorded in `fleet.json` as
 `"rereview_on_push": "true"` rather than hand-edited into a stub — a hand-edit
 there is silently reverted by the next `rollout.sh --execute` (issue #76).
