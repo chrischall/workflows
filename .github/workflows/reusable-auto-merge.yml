@@ -629,6 +629,8 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           ACTION: ${{ github.event.action }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The push's time: a synchronize sets the PR's updated_at.
+          PUSHED_AT: ${{ github.event.pull_request.updated_at }}
           ARM_LABEL: ready-to-merge
           MARKER: '<!-- push-after-arm -->'
         run: |
@@ -661,13 +663,23 @@ jobs:
           if [ -n "$head" ] && [ "$head" != "$HEAD_SHA" ]; then
             echo "head moved to ${head:0:7}; the later push's run speaks for it"; exit 0
           fi
+          # The label applied again after the push (within the settle wait) is a
+          # deliberate re-arm. The stub's per-PR concurrency queues that labeled
+          # run behind this one, but a newer pending event can cancel it, so
+          # check the timeline too. ISO-8601 UTC times compare as strings.
+          relabelled="$(gh api "repos/$REPO/issues/$PR/events" --paginate \
+            --jq '[.[] | select(.event == "labeled" and .label.name == env.ARM_LABEL) | .created_at] | max // empty' \
+            2>/dev/null | sort | tail -n 1 || true)"
+          if [ -n "$relabelled" ] && [ -n "${PUSHED_AT:-}" ] && [[ "$relabelled" > "$PUSHED_AT" || "$relabelled" == "$PUSHED_AT" ]]; then
+            echo "\`$ARM_LABEL\` was applied again at $relabelled, after the push; no notice"; drop; exit 0
+          fi
 
           short="${HEAD_SHA:0:7}"
           if [ "$(field '.autoMergeRequest != null')" = "true" ]; then
             body="$MARKER
           **Commit $short will merge without a review of it.** It was pushed after \`$ARM_LABEL\` was applied, and auto-merge is still on, so it merges once CI is green.
 
-          To review it first: remove \`$ARM_LABEL\`, then comment \`/auto-review\` (a pass or warn applies the label again and re-arms)."
+          To review it first, stop the merge: run \`gh pr merge $PR --disable-auto\` (or **Disable auto-merge** on the PR), remove \`$ARM_LABEL\`, then comment \`/auto-review\` (a pass or warn applies the label again and re-arms). Removing the label alone does not stop it: auto-merge stays on until it is disabled."
           else
             body="$MARKER
           **This PR will not merge on its own.** Commit $short was pushed after \`$ARM_LABEL\` was applied, and auto-merge is now off. The label vouches only for the commit it was put on, so nothing re-arms the new one.

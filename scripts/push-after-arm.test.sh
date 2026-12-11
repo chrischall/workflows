@@ -40,6 +40,9 @@ case "$*" in
   "pr view"*)
     [ "$VIEW" = "__UNREADABLE__" ] && exit 1
     printf '%s' "$VIEW"; exit 0 ;;
+  "api repos/"*"/events --paginate"*)
+    # The latest time the arming label was applied, if any.
+    [ -n "${RELABELLED:-}" ] && echo "$RELABELLED"; exit 0 ;;
   "api repos/"*"/comments --paginate"*)
     # The marker lookup: the stub answers with the existing id, if any.
     [ -n "${EXISTING:-}" ] && echo "$EXISTING"; exit 0 ;;
@@ -67,9 +70,13 @@ run_case() {
   local dir; dir="$(mktemp -d "$TMP/case.XXXXXX")"
   CALLS="$dir/calls"; BODY="$dir/body"; : > "$CALLS"
   (
-    set -a; . "$TMP/step.env"; set +a
+    set -a
+    # shellcheck disable=SC1091  # the extracted step env
+    . "$TMP/step.env"
+    set +a
     GH_TOKEN=x REPO=chrischall/example PR=469 PR_URL=https://github.com/chrischall/example/pull/469 \
-      ACTION="$2" HEAD_SHA="$HEAD" VIEW="$3" EXISTING="${EXISTING:-}" WRITE_RC="${WRITE_RC:-0}" \
+      ACTION="$2" HEAD_SHA="$HEAD" PUSHED_AT=2026-12-11T19:09:28Z \
+      RELABELLED="${RELABELLED:-}" VIEW="$3" EXISTING="${EXISTING:-}" WRITE_RC="${WRITE_RC:-0}" \
       CALLS="$CALLS" BODY="$BODY" NOTICE_SETTLE_WAIT=0 \
       bash -e "$TMP/step.sh"
   ) >"$dir/log" 2>&1
@@ -97,6 +104,9 @@ echo "── a push, auto-merge still on: it merges unreviewed, so say that ─�
 EXISTING='' run_case "push, on" synchronize "$(pr OPEN on)"
 succeeds; called yes "api -X POST" "posts one notice"
 body_has "will merge without a review of it"; body_has "remove \`ready-to-merge\`"
+# Removing the label leaves auto-merge on (nothing handles `unlabeled`), so the
+# advice must say to disable it, or the unreviewed commit still merges (#410).
+body_has "gh pr merge 469 --disable-auto"; body_has "Removing the label alone does not stop it"
 
 echo "── a second push updates the notice instead of adding another ──"
 EXISTING=4242 run_case "second push" synchronize "$(pr OPEN off)"
@@ -109,6 +119,14 @@ succeeds; called yes "api -X DELETE repos/chrischall/example/issues/comments/424
 called no "pr view" "reads nothing more"
 EXISTING='' run_case "relabelled, no notice" labeled "$(pr OPEN on)"
 succeeds; called no "api -X DELETE" "deletes nothing when there is none"
+
+echo "── the label applied again after the push: a deliberate re-arm ──"
+EXISTING='' RELABELLED=2026-12-11T19:09:40Z run_case "relabelled in the settle wait" synchronize "$(pr OPEN on)"
+succeeds; called no "api -X POST" "posts nothing"; called no "api -X PATCH" "patches nothing"
+EXISTING=4242 RELABELLED=2026-12-11T19:09:40Z run_case "relabelled, old notice" synchronize "$(pr OPEN on)"
+succeeds; called yes "api -X DELETE" "drops the notice"
+EXISTING='' RELABELLED=2026-12-11T19:08:49Z run_case "label from before the push" synchronize "$(pr OPEN off)"
+succeeds; called yes "api -X POST" "still posts"
 
 echo "── nothing to say ──"
 EXISTING='' run_case "label gone (re-review de-armed)" synchronize "$(pr OPEN off '[{"name":"enhancement"}]')"
