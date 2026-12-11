@@ -53,6 +53,11 @@ jobs:
         # the whole run/post matrix, including the fork rows where a read-only
         # token means the status can never be posted.
         run: bash scripts/gate.test.sh
+      - name: push-after-arm notice tests
+        # reusable-auto-merge.yml's notice for a push after `ready-to-merge`
+        # (#409): posts, updates and deletes one marker comment, never arms,
+        # never fails the run. Extracted from the shipped YAML, `gh` stubbed.
+        run: bash scripts/push-after-arm.test.sh
 
       - name: confirm-gate lint unit tests
         # The fleet's check for a hand-rolled boolean `confirm` gate
