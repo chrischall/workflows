@@ -179,6 +179,11 @@
       "version_files": "src/index.ts"
     },
     {
+      "repo": "chrischall/ink-mcp",
+      "package_name": "ink-mcp",
+      "version_files": "src/version.ts"
+    },
+    {
       "repo": "chrischall/tempo-api-mcp",
       "package_name": "tempo-api-mcp",
       "version_files": "src/index.ts"
