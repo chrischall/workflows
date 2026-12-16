@@ -280,8 +280,13 @@ CONTEXT=$(gate_context "$REPO")
 
 # --- repo settings ---------------------------------------------------------
 SETTINGS=$(gh api "repos/$REPO")
+# The squash title goes along whenever the body changes: GitHub answers 422 to
+# squash_merge_commit_message on its own.
 MISSING=$(jq -rn --argjson s "$SETTINGS" --argjson want "$SETTINGS_WANT" \
-  '$want | to_entries[] | select($s[.key] != .value) | "\(.key)=\(.value)"')
+  '($s.squash_merge_commit_message != $want.squash_merge_commit_message) as $body
+   | $want | to_entries[]
+   | select($s[.key] != .value or ($body and .key == "squash_merge_commit_title"))
+   | "\(.key)=\(.value)"')
 if [ -z "$MISSING" ]; then
   echo "$REPO merge settings already converged (auto-merge on, squash-only under the PR title alone, delete branch on merge)."
 else
