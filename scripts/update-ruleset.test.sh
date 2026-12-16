@@ -64,6 +64,11 @@ case "$path" in
     cat "$fx/ci.yml"; exit 0 ;;
 esac
 if [ "$method" != GET ]; then
+  # GitHub answers 422 to a squash body sent without its title.
+  case "$fields" in
+    *squash_merge_commit_title=*) ;;
+    *squash_merge_commit_message=*) echo "gh: Validation Failed (HTTP 422)" >&2; exit 1 ;;
+  esac
   [ "$input" = - ] && cat > "$STUB_DIR/put.json"
   echo "$method $path$fields" >> "$STUB_DIR/writes"
   echo '{}'; exit 0
@@ -200,6 +205,17 @@ patch=$(grep '^PATCH repos/FAKE/bare' "$TMP/writes" 2>/dev/null | tr ' ' '\n' | 
 want='allow_auto_merge=true allow_merge_commit=false allow_rebase_merge=false delete_branch_on_merge=true squash_merge_commit_message=BLANK squash_merge_commit_title=PR_TITLE '
 [ "$patch" = "$want" ] && ok "F2: the merge policy PATCH sets exactly the settings that differ from the standard" \
   || bad "F2: the merge policy PATCH sets exactly the settings that differ from the standard" "got '$patch' want '$want'"
+
+# --- F3: a repo whose title is right and only the body differs --------------
+# About 50 fleet repos (PR_TITLE / PR_BODY): GitHub refuses the body alone, and
+# the 422 ended the run before the ruleset was looked at.
+fixture bodyonly "$(jq -c '.squash_merge_commit_message = "PR_BODY"' <<<"$GOOD_SETTINGS")" '[{"id":1,"target":"branch"}]' \
+  1 "$(rs 1 main "[{\"type\":\"deletion\"},{\"type\":\"non_fast_forward\"},$PR_RULE,$CHECK_GATED]")"
+rm -f "$TMP/put.json" "$TMP/writes"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/bodyonly --execute > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$TMP/writes" 2>/dev/null)" = 'PATCH repos/FAKE/bodyonly squash_merge_commit_title=PR_TITLE squash_merge_commit_message=BLANK' ] \
+  && ok "F3: the squash body is sent with its title, which GitHub requires, even when the title is already right" \
+  || bad "F3: the squash body is sent with its title, which GitHub requires, even when the title is already right" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
 
 # --- G: --audit on the thin repo lists every gap, exits 1, writes nothing ---
 rm -f "$TMP/put.json" "$TMP/writes"
