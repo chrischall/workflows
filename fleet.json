@@ -181,7 +181,10 @@
     {
       "repo": "chrischall/ink-mcp",
       "package_name": "ink-mcp",
-      "version_files": "src/version.ts"
+      "version_files": "src/version.ts",
+      "test_command": "npm run test:coverage",
+      "bump_minor_pre_major": "true",
+      "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/tempo-api-mcp",

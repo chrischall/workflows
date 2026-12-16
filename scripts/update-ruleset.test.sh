@@ -389,6 +389,40 @@ bash "$HERE/scripts/update-ruleset.sh" FAKE/good --execute > "$TMP/out" 2>&1; rc
   && ok "M: --execute on a converged repo neither PATCHes nor PUTs, and says so" \
   || bad "M: --execute on a converged repo neither PATCHes nor PUTs, and says so" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
 
+# --- S: a pull-request rule that allows more than squash is a gap ----------
+# nullnet-app/allotmint (#380): its rule allowed merge, squash and rebase, and
+# both modes read it as converged because only the rule's TYPE was compared.
+LOOSE_PR='{"type":"pull_request","parameters":{"required_approving_review_count":1,"allowed_merge_methods":["merge","squash","rebase"]}}'
+fixture loose "$GOOD_SETTINGS" '[{"id":1,"target":"branch"},{"id":2,"target":"branch"}]' \
+  1 "$(rs 1 protect '[{"type":"deletion"},{"type":"non_fast_forward"}]')" \
+  2 "$(rs 2 main "[$LOOSE_PR,$CHECK_GATED]" | jq -c --argjson b "$BYPASS" '.bypass_actors = $b')"
+rm -f "$TMP/put.json" "$TMP/writes"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/loose --audit > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q 'ruleset 2 allows merge, squash, rebase' "$TMP/out" && [ "$(grep -c '^  - ' "$TMP/out")" = 1 ] \
+  && ok "S: --audit reports a pull-request rule that allows more than squash" \
+  || bad "S: --audit reports a pull-request rule that allows more than squash" "rc=$rc out: $(cat "$TMP/out")"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/loose > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$TMP/writes" ] && grep -q 'ruleset 2 merge methods: merge, squash, rebase -> squash' "$TMP/out" && grep -q '(dry run)' "$TMP/out" \
+  && ok "S2: the dry run names the merge-method change and writes nothing" \
+  || bad "S2: the dry run names the merge-method change and writes nothing" "rc=$rc out: $(cat "$TMP/out")"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/loose --execute > "$TMP/out" 2>&1; rc=$?
+got=$(jq -c '{types: [.rules[].type], pr: (.rules[] | select(.type=="pull_request") | .parameters), b: .bypass_actors}' "$TMP/put.json" 2>/dev/null)
+want='{"types":["pull_request","required_status_checks"],"pr":{"required_approving_review_count":1,"allowed_merge_methods":["squash"]},"b":'"$BYPASS"'}'
+[ "$rc" = 0 ] && [ "$got" = "$want" ] && [ "$(cat "$TMP/writes")" = 'PUT repos/FAKE/loose/rulesets/2' ] \
+  && ok "S3: --execute narrows only the merge methods, keeping the rule's other parameters and the bypass actors" \
+  || bad "S3: --execute narrows only the merge methods, keeping the rule's other parameters and the bypass actors" "rc=$rc got $got want $want; writes: $(cat "$TMP/writes" 2>/dev/null)"
+# The loose rule can sit in a ruleset other than the one with the status check,
+# and that one can need a change of its own in the same run.
+fixture loosesplit "$GOOD_SETTINGS" '[{"id":1,"target":"branch"},{"id":2,"target":"branch"}]' \
+  1 "$(rs 1 protect "[{\"type\":\"deletion\"},{\"type\":\"non_fast_forward\"},$LOOSE_PR]")" \
+  2 "$(rs 2 ci "[$CHECK_CI]")"
+rm -f "$TMP/put.json" "$TMP/writes"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/loosesplit --execute > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(tr '\n' '|' < "$TMP/writes")" = 'PUT repos/FAKE/loosesplit/rulesets/1|PUT repos/FAKE/loosesplit/rulesets/2|' ] \
+  && [ "$(put_checks)" = '[{"context":"ci-gated"}]' ] \
+  && ok "S4: a loose rule in another ruleset is narrowed there, and the checks ruleset still converges" \
+  || bad "S4: a loose rule in another ruleset is narrowed there, and the checks ruleset still converges" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
+
 # --- N: the default context follows the CI stub's gate mode ----------------
 # A fail-mode stub posts no `ci-gated`; requiring it would block every PR
 # (workflows#364). Bare --execute keeps `ci / ci`; an explicit context flips.

@@ -16,7 +16,8 @@
 #       Enable auto-merge and the squash-only policy; require the gate
 #       context (given, else derived from the repo's CI stub: `ci-gated` in
 #       status mode, legacy `ci / ci` otherwise) keeping every other required
-#       check; append any rule type the standard needs that no active
+#       check; narrow a pull-request rule that allows more than squash;
+#       append any rule type the standard needs that no active
 #       default-branch ruleset carries; or create the full ruleset when the
 #       repo has none with a status check.
 #   scripts/update-ruleset.sh <owner/repo> [<context>] --audit
@@ -120,6 +121,10 @@ SETTINGS_GAPS='def settings_gaps($s; $want):
 # would hold every armed PR. Squash is the only merge method the policy
 # above leaves on, so the rule says the same.
 PR_RULE='{"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":false,"require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":false,"allowed_merge_methods":["squash"]}}'
+# A pull-request rule that allows any other method is a gap even though the
+# repo settings refuse it too: the rule is what still holds if a setting is
+# flipped (nullnet-app/allotmint, #380). One that names no methods is left alone.
+LOOSE='def loose: .type == "pull_request" and ((.parameters.allowed_merge_methods // ["squash"]) != ["squash"]);'
 STANDARD_RULES="[{\"type\":\"deletion\"},{\"type\":\"non_fast_forward\"},$PR_RULE]"
 
 # Only the GATE context is swapped. The two gate modes require `ci / ci` or
@@ -194,8 +199,10 @@ gaps() {  # <owner/repo> <context> <ci-mode>
   local settings rulesets
   settings=$(gh api "repos/$1")
   rulesets=$(default_branch_rulesets "$1" "$(jq -r '.default_branch // "main"' <<<"$settings")")
-  jq -rn --argjson s "$settings" --argjson rs "$rulesets" --arg ctx "$2" --arg ci "$3" --arg q "'" --argjson want "$SETTINGS_WANT" "$SETTINGS_GAPS"'
+  jq -rn --argjson s "$settings" --argjson rs "$rulesets" --arg ctx "$2" --arg ci "$3" --arg q "'" --argjson want "$SETTINGS_WANT" "$SETTINGS_GAPS $LOOSE"'
     settings_gaps($s; $want),
+    ($rs[] | .id as $id | .rules[] | select(loose)
+      | "ruleset \($id) allows \(.parameters.allowed_merge_methods | join(", ")) (fleet is squash-only)"),
     ([$rs[].rules[].type] | unique) as $types
     | (if $types | index("deletion") != null then empty else "no active default-branch ruleset blocks deletion" end),
       (if $types | index("non_fast_forward") != null then empty else "no active default-branch ruleset blocks force-push" end),
@@ -289,6 +296,23 @@ fi
 
 # --- ruleset -----------------------------------------------------------------
 RULESETS=$(default_branch_rulesets "$REPO" "$(jq -r '.default_branch // "main"' <<<"$SETTINGS")")
+# Narrow any pull-request rule that allows more than squash, in whichever
+# ruleset holds it, and carry the result forward: a later PUT of the same
+# ruleset is built from $RULESETS and must not widen it again.
+NARROWED=""
+for id in $(jq -r "$LOOSE"' .[] | select(any(.rules[]; loose)) | .id' <<<"$RULESETS"); do
+  NARROWED=1
+  echo "$REPO ruleset $id merge methods: $(jq -r --arg id "$id" "$LOOSE"' .[] | select((.id|tostring) == $id) | .rules[] | select(loose) | .parameters.allowed_merge_methods | join(", ")' <<<"$RULESETS") -> squash"
+  RULESETS=$(jq -c --arg id "$id" "$LOOSE"' map(if (.id|tostring) == $id then .rules |= map(if loose then .parameters.allowed_merge_methods = ["squash"] else . end) else . end)' <<<"$RULESETS")
+  if [ -n "$EXECUTE" ]; then
+    jq -c --arg id "$id" '.[] | select((.id|tostring) == $id)
+      | {name, target, enforcement, bypass_actors: (.bypass_actors // []), conditions, rules}' <<<"$RULESETS" \
+    | gh api -X PUT "repos/$REPO/rulesets/$id" --input - >/dev/null
+    echo "  narrowed."
+  else
+    echo "  (dry run)"
+  fi
+done
 # The ruleset that carries the status check is the one edited; the standard
 # rules missing from the UNION of active rulesets are appended to it.
 RID=$(jq -r '[.[] | select(any(.rules[]; .type=="required_status_checks"))][0].id // empty' <<<"$RULESETS")
@@ -329,7 +353,7 @@ if [ -n "$RID" ]; then
   # differs, and it carries bypass_actors through — a projection without them
   # would strip every bypass on every run.
   if [ "$AFTER" = "$CHECKS" ] && [ "$ADD_TYPES" = none ]; then
-    echo "  nothing to change."; exit 0
+    echo "  nothing ${NARROWED:+else }to change."; exit 0
   fi
   [ -n "$EXECUTE" ] || { echo "(dry run)"; exit 0; }
   jq --arg ctx "$CONTEXT" --argjson gates "$GATE_CONTEXTS" --argjson add "$ADD_RULES" "$MIGRATE"'
