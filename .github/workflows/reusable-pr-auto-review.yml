@@ -521,9 +521,14 @@ jobs:
           # `pull_request` the default checkout is already the PR merge ref, but
           # on `issue_comment` the default is the BASE branch — so a fork review
           # would have reviewed main and reported confidently on code that is
-          # not in the PR. `refs/pull/N/head` is the PR's head on both triggers,
-          # and it is the same form claude.yml uses to reach fork PRs.
-          ref: refs/pull/${{ needs.context.outputs.number }}/head
+          # not in the PR.
+          #
+          # A same-repo PR uses its own branch, which has to exist for the PR to
+          # be open. GitHub does not always create `refs/pull/N/head`: on
+          # untappd-mcp#287 it was still missing 20 minutes after opening, so
+          # checkout failed and the PR got no verdict. A fork's branch is not in
+          # this repo, so a fork still needs the pull ref.
+          ref: ${{ needs.context.outputs.is_fork == 'false' && format('refs/heads/{0}', needs.context.outputs.head_ref) || format('refs/pull/{0}/head', needs.context.outputs.number) }}
           # Full history so the reviewer can resolve commit reachability
           # (e.g. CHANGELOG links "reachable from origin/main"). A shallow
           # depth-1 clone has no main history, producing false "broken link"
@@ -537,8 +542,8 @@ jobs:
           # is deliberately left in the model's Bash env (GH_TOKEN, see the
           # job env above) so `gh pr diff` works.
 
-      # The exact commit this run reviews. The checkout resolved
-      # refs/pull/N/head when it ran, which can be newer than the head_sha
+      # The exact commit this run reviews. The checkout resolved the PR's
+      # head ref when it ran, which can be newer than the head_sha
       # `context` read earlier — so the arm step records THIS, not that.
       # A fork's arming is tied to it (fleet-audit#283).
       - name: Record the reviewed commit
