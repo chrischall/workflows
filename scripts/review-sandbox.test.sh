@@ -56,9 +56,11 @@ ruby -ryaml -e '
   File.write(ARGV[7], "#{review["timeout-minutes"]}\n#{job["timeout-minutes"]}\n")
   File.write(ARGV[8], review["with"]["track_progress"].to_s)
   File.write(ARGV[9], review["with"].fetch("allow_fork_prs", "<unset>").to_s)
+  co = steps.find { |s| s["name"] == "Checkout PR" } or abort("no checkout step")
+  File.write(ARGV[10], co["with"]["ref"].to_s)
 ' "$WF" "$TMP/args.txt" "$TMP/prompt.txt" "$TMP/env.txt" "$TMP/steps.txt" \
     "$TMP/neutralize.sh" "$TMP/ancestry.sh" "$TMP/timeouts.txt" "$TMP/track.txt" \
-    "$TMP/forks.txt" \
+    "$TMP/forks.txt" "$TMP/ref.txt" \
   || { echo "FAIL: could not extract the review job from $WF"; exit 1; }
 
 # The --allowedTools / --disallowedTools values, one rule per line.
@@ -77,6 +79,14 @@ no_rule() { # no_rule <allow|deny> <rule> <why>
   if has_rule "$1" "$2"; then bad "$1 list lacks $2 ($3)" "still present"
   else ok "$1 list lacks $2 ($3)"; fi
 }
+
+echo "── checkout ref ──"
+# GitHub can leave refs/pull/N/head uncreated long after the PR opens
+# (untappd-mcp#287: still missing after 20 minutes), so a same-repo PR must not
+# depend on it. A fork's branch is not in this repo, so a fork still does.
+WANT_REF="\${{ needs.context.outputs.is_fork == 'false' && format('refs/heads/{0}', needs.context.outputs.head_ref) || format('refs/pull/{0}/head', needs.context.outputs.number) }}"
+if [ "$(cat "$TMP/ref.txt")" = "$WANT_REF" ]; then ok "same-repo PRs check out their branch, forks the pull ref"
+else bad "same-repo PRs check out their branch, forks the pull ref" "$(cat "$TMP/ref.txt")"; fi
 
 echo "── allowlist ──"
 no_rule   allow 'Bash(gh pr comment:*)' "unscoped: posts on any PR number"
