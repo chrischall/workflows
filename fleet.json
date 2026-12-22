@@ -64,6 +64,7 @@
     },
     {
       "repo": "chrischall/office-outlook-mcp",
+      "lockfix": "fpx-setup",
       "test_command": "npm run test:coverage",
       "package_name": "@chrischall/office-outlook-mcp",
       "version_files": "src/version.ts",
@@ -96,6 +97,7 @@
     },
     {
       "repo": "chrischall/compass-mcp",
+      "lockfix": "fpx-setup",
       "package_name": "compass-mcp",
       "version_files": "src/index.ts"
     },
@@ -117,6 +119,7 @@
     },
     {
       "repo": "chrischall/homes-mcp",
+      "lockfix": "fpx-setup",
       "package_name": "homes-mcp",
       "version_files": "src/index.ts"
     },
@@ -151,6 +154,7 @@
     },
     {
       "repo": "chrischall/redfin-mcp",
+      "lockfix": "fpx-setup",
       "package_name": "redfin-mcp",
       "version_files": "src/index.ts"
     },
@@ -193,6 +197,7 @@
     },
     {
       "repo": "chrischall/zillow-mcp",
+      "lockfix": "fpx-setup",
       "package_name": "zillow-mcp",
       "version_files": "src/index.ts"
     },
@@ -237,6 +242,7 @@
     },
     {
       "repo": "chrischall/ofw-mcp",
+      "lockfix": "fpx-setup",
       "test_command": "npm run test:coverage",
       "package_name": "ofw-mcp",
       "version_files": "src/version.ts",
@@ -529,6 +535,7 @@
     },
     {
       "repo": "chrischall/angi-mcp",
+      "lockfix": "fpx-setup",
       "package_name": "@chrischall/angi-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
@@ -568,6 +575,7 @@
     },
     {
       "repo": "chrischall/alphaportal-mcp",
+      "lockfix": "fpx-setup",
       "package_name": "alphaportal-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0",
@@ -660,6 +668,7 @@
     },
     {
       "repo": "chrischall/insync-mcp",
+      "lockfix": "fpx-setup",
       "package_name": "@chrischall/insync-mcp",
       "version_files": "src/version.ts",
       "bump_minor_pre_major": "true",
@@ -681,12 +690,14 @@
     },
     {
       "repo": "chrischall/harristeeter-mcp",
+      "lockfix": "fpx-setup",
       "package_name": "@chrischall/harristeeter-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/hellofresh-mcp",
+      "lockfix": "fpx-setup",
       "package_name": "@chrischall/hellofresh-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0",
@@ -703,6 +714,7 @@
     },
     {
       "repo": "chrischall/boardgamearena-mcp",
+      "lockfix": "fpx-setup",
       "package_name": "boardgamearena-mcp",
       "version_files": "src/version.ts",
       "bump_minor_pre_major": "true",

@@ -20,7 +20,7 @@ Consumers reference `@main`.
 | `templates/ci-gradle.yml` | starter template | Gradle/KMP repos |
 | `templates/ci-swift.yml` | stub template | renders `ci.yml` for SwiftPM repos with `ci: swift` (the `swift-*-automation` packages) |
 | `templates/release-please-library.yml` | stub template | renders `release-please.yml` for npm libraries with `release: library` (mcp-utils, opencode-copilot-plugin) |
-| `templates/dependabot-lockfix-{npm,gradle,gradle-verify}.yml` | stub templates | repos with `lockfix` set in `fleet.json` |
+| `templates/dependabot-lockfix-{npm,gradle,gradle-verify,fpx-setup}.yml` | stub templates | repos with `lockfix` set in `fleet.json` |
 | `templates/dependabot-{npm,gradle,swift,uv,actions}.yml` | repo-config template | renders `.github/dependabot.yml`; ecosystem picked by `dependabot` in `fleet.json` |
 | `templates/release-please-config.json` | repo-config template | renders `release-please-config.json`; repos with `release_config: mcp` |
 | `templates/release-notes.yml` | repo-config template | renders `.github/release.yml`; all repos unless `release_notes: none` |
@@ -402,12 +402,25 @@ double-guarded to PRs both authored and triggered by dependabot[bot], and the
 PR head is checked out without credentials so the lockfix command never sees
 the PAT. The stub must grant `contents: read` — a `permissions: {}` caller
 startup-fails, since the called job requests `contents: read` for checkout.
-Onboard a repo by setting `lockfix: npm|gradle|gradle-verify` in `fleet.json`
+Onboard a repo by setting `lockfix: npm|gradle|gradle-verify|fpx-setup` in `fleet.json`
 and running `scripts/rollout.sh`; off-board by clearing `lockfix` there and
 deleting the rendered stub, in that order — the file alone comes back on the
 next rollout. Live consumer: curtaincall (gradle). untappd-mcp was the npm one
 until its `file:`-linked package moved to its own repo and the derived lockfile
 stopped existing (untappd-mcp#105, #83).
+
+The npm, gradle and gradle-verify stubs run on `pull_request_target`, so they
+work only in private repos (see "The auto-merge stub's event" above).
+
+`lockfix: fpx-setup` is for MCP repos whose fpx skill ships a verbatim copy of
+`@fetchproxy/cli`'s `skill-reference/SETUP.md` with a test pinning the two
+equal. Any CLI release that edits the text turns their dependabot bump red
+(alphaportal-mcp#126), so the stub re-copies the file and pushes it back. These
+repos are public, so it runs on `pull_request`, where a dependabot run sees
+only Dependabot secrets: **the repo needs `RELEASE_PAT` as a Dependabot
+secret**, or the push fails and the PR stays red. It needs `@fetchproxy/cli` in
+the lockfile; a repo that carries the copy without the dependency has nothing
+for dependabot to bump, and fails the stub's command if opted in.
 
 `lockfix: gradle-verify` is for Gradle repos with dependency verification on
 (`gradle/verification-metadata.xml`), where every Gradle dependabot bump
@@ -701,7 +714,7 @@ mcp-utils stays `ci: custom`: it depends on the MCP server SDK and ships two
 non-server bins, which the standard CI's confirm-gate and fs-confinement lints
 reject as an ambiguous server bin.
 
-`fleet.json` keys: `lockfix` (`npm`|`gradle`|`gradle-verify`, or empty; see
+`fleet.json` keys: `lockfix` (`npm`|`gradle`|`gradle-verify`|`fpx-setup`, or empty; see
 the lockfix section above), `lockfix_gradle_tasks` (`gradle-verify` only),
 `dependabot` (`npm`|`gradle`|`swift`|`uv`|`actions`|`none`),
 `dependabot_ignore` (a fragment name, see below), `dependabot_groups` (a

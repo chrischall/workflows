@@ -68,6 +68,7 @@ ln -s "$HERE/templates" "$ROOT/templates"
 # FAKE/gv opts into `lockfix: gradle-verify`; FAKE/gvempty, gvstray and gvnone
 # exist only to prove the two misconfigurations fail loudly: gradle-verify
 # with no task list, and a task list on a repo whose lockfix never reads it.
+# FAKE/fpx opts into `lockfix: fpx-setup`.
 # FAKE/p is a pre-1.0 repo: it sets the two optional release-please keys the
 # template does not carry, and leaves both include-*-in-tag UNSET, so "empty
 # means absent" is exercised in both directions against FAKE/x's defaults.
@@ -167,6 +168,8 @@ jq '{defaults: .defaults,
               ci: "none", release: "none", package_name: "fake-gvstray"},
              {repo: "FAKE/gvnone", lockfix_gradle_tasks: ":a:build",
               ci: "none", release: "none", package_name: "fake-gvnone"},
+             {repo: "FAKE/fpx", lockfix: "fpx-setup",
+              ci: "none", release: "none", package_name: "fake-fpx"},
              {repo: "FAKE/lib", release: "library", ci: "none",
               release_config: "none"},
              {repo: "FAKE/libenv", release: "library", ci: "none",
@@ -1911,6 +1914,82 @@ RUBY
 if ruby "$TMP/mm-check.rb" "$MM_OUT/.github/workflows/dependabot-lockfix.yml" "$MM_TASKS" 2>"$TMP/mm-check.err"; then
   ok "MM: allotmint's stub regenerates over its Linux task list on temurin 25"
 else bad "MM: allotmint stub" "$(cat "$TMP/mm-check.err")"; fi
+
+# --- FX: `lockfix: fpx-setup` ----------------------------------------------
+# A repo whose fpx skill ships a verbatim copy of @fetchproxy/cli's
+# skill-reference/SETUP.md, and whose tests pin the two equal, goes red on
+# every dependabot bump that changes the text (alphaportal-mcp#126). The stub
+# re-copies it. Its repos are public, so it must run on `pull_request`: GitHub
+# blocks `pull_request_target` there (startup_failure).
+FX_OUT="$TMP/fx"
+if bash "$ROLLOUT" FAKE/fpx --render "$FX_OUT" --only dependabot-lockfix >/dev/null 2>"$TMP/fx.err"; then
+  ok "FX: fpx-setup renders"
+else bad "FX: fpx-setup render" "$(cat "$TMP/fx.err")"; fi
+cat > "$TMP/fx-check.rb" <<'RUBY'
+require 'yaml'
+src  = File.read(ARGV[0])
+doc  = YAML.safe_load(src, aliases: false)
+on   = doc['on'] || doc[true] || {}
+job  = (doc['jobs'] || {})['lockfix'] || {}
+w    = job['with'] || {}
+errs = []
+errs << "unsubstituted placeholder #{src[/__[A-Z_]+__/]}" if src =~ /__[A-Z_]+__/
+errs << "runs on #{on.keys.inspect}, want only pull_request" unless on.keys == ['pull_request']
+errs << "permissions are #{doc['permissions'].inspect}" unless doc['permissions'] == { 'contents' => 'read' }
+errs << "uses #{job['uses'].inspect}" unless job['uses'] == 'chrischall/workflows/.github/workflows/reusable-dependabot-lockfix.yml@main'
+%w[pull_request.user.login github.actor].each { |k|
+  errs << "the job is not gated on #{k}" unless job['if'].to_s.include?("#{k} == 'dependabot[bot]'") }
+errs << "release_pat is #{job.dig('secrets', 'release_pat').inspect}" unless job.dig('secrets', 'release_pat') == '${{ secrets.RELEASE_PAT }}'
+errs << "node-version is #{w['node-version'].inspect}" if w['node-version'].to_s.empty?
+errs << 'the install may run package scripts' unless w['lockfix-command'].to_s.include?('npm ci --ignore-scripts')
+errs << 'dependabot would stop rebasing: no [dependabot skip]' unless w['commit-message'].to_s.include?('[dependabot skip]')
+abort errs.join("\n") unless errs.empty?
+File.write(ARGV[1], w['lockfix-command'])
+File.write(ARGV[2], w['commit-paths'])
+RUBY
+if ruby "$TMP/fx-check.rb" "$FX_OUT/.github/workflows/dependabot-lockfix.yml" "$TMP/fx-cmd.sh" "$TMP/fx-paths" 2>"$TMP/fx-check.err"; then
+  ok "FX: the stub runs on pull_request, dependabot only, with scripts off"
+else bad "FX: stub shape" "$(cat "$TMP/fx-check.err")"; fi
+
+# The command, run as the reusable's `run:` step runs it, against a fake npm
+# that "installs" a CLI carrying a newer reference.
+mkdir -p "$TMP/fx-bin"
+cat > "$TMP/fx-bin/npm" <<'NPM'
+#!/usr/bin/env bash
+[ "$*" = "ci --ignore-scripts" ] || exit 99
+[ "${FX_NO_CLI:-}" = 1 ] && exit 0
+mkdir -p node_modules/@fetchproxy/cli/skill-reference
+printf '# fpx setup (shared reference)\n\nnew text\n' > node_modules/@fetchproxy/cli/skill-reference/SETUP.md
+NPM
+chmod +x "$TMP/fx-bin/npm"
+fx_repo() { # fx_repo <case>: a git repo with an unrelated SETUP.md in it
+  FX_DIR="$TMP/fx-run-$1"; rm -rf "$FX_DIR"; mkdir -p "$FX_DIR/skills/other/references"
+  echo node_modules > "$FX_DIR/.gitignore"
+  printf '# Something else\n' > "$FX_DIR/skills/other/references/SETUP.md"
+}
+fx_copy() { mkdir -p "$FX_DIR/$(dirname "$1")"; printf '# fpx setup (shared reference)\n\nold text\n' > "$FX_DIR/$1"; }
+fx_run() {
+  git -C "$FX_DIR" init -q; git -C "$FX_DIR" add -A
+  git -C "$FX_DIR" -c user.name=t -c user.email=t@t commit -qm init
+  FX_LOG=$(cd "$FX_DIR" && PATH="$TMP/fx-bin:$PATH" bash --noprofile --norc -eo pipefail "$TMP/fx-cmd.sh" 2>&1); FX_CODE=$?
+  # What the packaging step sees: drift within commit-paths, per pathspec.
+  local p; local -a specs; read -ra specs < "$TMP/fx-paths" || true
+  FX_SEEN=$(for p in ${specs[@]+"${specs[@]}"}; do git -C "$FX_DIR" status --porcelain -- "$p"; done | sort -u)
+}
+for f in skills/a-fpx/references/fpx-setup.md skills/a-fpx/references/SETUP.md; do
+  fx_repo "${f##*/}"; fx_copy "$f"; fx_run
+  if [ "$FX_CODE" = 0 ] && [ "$FX_SEEN" = " M $f" ] \
+     && cmp -s "$FX_DIR/$f" "$FX_DIR/node_modules/@fetchproxy/cli/skill-reference/SETUP.md"; then
+    ok "FX: refreshes ${f##*/} within commit-paths and leaves an unrelated SETUP.md alone"
+  else bad "FX: refresh ${f##*/}" "exit $FX_CODE, drift '$FX_SEEN': $FX_LOG"; fi
+done
+fx_repo nocopy; fx_run
+if [ "$FX_CODE" != 0 ] && grep -q '::error::' <<<"$FX_LOG"; then ok "FX: a repo with no copy to refresh fails loudly"
+else bad "FX: no copy" "exit $FX_CODE: $FX_LOG"; fi
+fx_repo nocli; fx_copy skills/a-fpx/references/fpx-setup.md
+FX_NO_CLI=1 fx_run
+if [ "$FX_CODE" != 0 ] && [ -z "$FX_SEEN" ]; then ok "FX: a missing upstream reference fails without touching the copy"
+else bad "FX: no upstream" "exit $FX_CODE, drift '$FX_SEEN'"; fi
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
