@@ -198,42 +198,28 @@ runs:
           echo "No SKILL.md found — skipping skill packaging."
           exit 0
         fi
-        python3 - <<'EOF'
-        import zipfile, pathlib, os
-
-        version = os.environ["VERSION"]
-        manifest = pathlib.Path(os.environ["SKILLS_TSV"])
-        repo_root = pathlib.Path.cwd().resolve()
-
         # One archive per skill, named by its slug. With a single skill the slug
         # is the repo-level name, so the artifact filename is unchanged.
-        for line in manifest.read_text().splitlines():
-            if not line.strip():
-                continue
-            path, slug = line.split("\t", 1)
-            skill_md = pathlib.Path(path)
-            skill_dir = skill_md.parent.resolve()
-            out = pathlib.Path(f"{slug}-{version}.skill")
+        # stage-skill.sh decides what a skill contains.
+        while IFS=$'\t' read -r SKILL_PATH SLUG; do
+          [ -n "$SKILL_PATH" ] || continue
+          STAGE=$(mktemp -d "$RUNNER_TEMP/skill-stage.XXXXXX")
+          "$GITHUB_ACTION_PATH/stage-skill.sh" "$SKILL_PATH" "$STAGE"
+          STAGE="$STAGE" SLUG="$SLUG" python3 - <<'EOF'
+        import zipfile, pathlib, os
 
-            # A skill under skills/<name>/ owns its whole directory: SKILL.md
-            # plus references/, scripts, assets. Packaging only SKILL.md ships a
-            # skill whose own text points at files that are not in the archive.
-            # A root SKILL.md has no directory of its own — that is the repo —
-            # so only the file itself goes in.
-            members = []
-            if skill_dir != repo_root:
-                members = sorted(f for f in skill_dir.rglob("*") if f.is_file())
-            else:
-                members = [skill_md]
-
-            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
-                for f in members:
-                    rel = f.name if skill_dir == repo_root else f.relative_to(skill_dir)
-                    zf.write(f, f"{slug}/{rel}")
-            extra = len(members) - 1
-            print(f"Packaged {out} ({out.stat().st_size} bytes, "
-                  f"{len(members)} file(s){f', {extra} beyond SKILL.md' if extra else ''})")
+        slug = os.environ["SLUG"]
+        stage = pathlib.Path(os.environ["STAGE"])
+        out = pathlib.Path(f"{slug}-{os.environ['VERSION']}.skill")
+        members = sorted(f for f in stage.rglob("*") if f.is_file())
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+            for f in members:
+                zf.write(f, f"{slug}/{f.relative_to(stage)}")
+        extra = len(members) - 1
+        print(f"Packaged {out} ({out.stat().st_size} bytes, "
+              f"{len(members)} file(s){f', {extra} beyond SKILL.md' if extra else ''})")
         EOF
+        done < "$SKILLS_TSV"
 
     # Resolve which package directories to publish — shared by the npm, .mcpb and
     # MCP-Registry steps below. A single-package repo publishes its own root
@@ -548,22 +534,14 @@ runs:
         # The token stays on argv because clawhub 0.23.3 reads it from nowhere
         # else (no env var; its hidden prompt returns "" without a TTY).
         npx --yes clawhub@0.23.3 login --token "$CLAWHUB_TOKEN" --no-browser
-        # ClawHub `publish` rejects plugin-shaped folders; publish each SKILL.md
-        # from a clean temp dir as a standalone skill, under its own slug —
+        # ClawHub `publish` rejects plugin-shaped folders; stage-skill.sh copies
+        # each skill's own files to a clean temp dir. Each keeps its own slug —
         # reusing one slug would have each skill overwrite the last.
         FAILED=0
         while IFS=$'\t' read -r SKILL_PATH SLUG; do
           [ -n "$SKILL_PATH" ] || continue
           SKILL_DIR=$(mktemp -d)
-          SRC_DIR=$(dirname "$SKILL_PATH")
-          if [ "$SRC_DIR" = "." ]; then
-            cp "$SKILL_PATH" "$SKILL_DIR/SKILL.md"
-          else
-            # Whole directory: a skill's references/ and scripts are part of it,
-            # and shipping SKILL.md alone publishes a skill that points at files
-            # the reader does not have.
-            cp -R "$SRC_DIR/." "$SKILL_DIR/"
-          fi
+          "$GITHUB_ACTION_PATH/stage-skill.sh" "$SKILL_PATH" "$SKILL_DIR"
           # --name is REQUIRED, not decorative. Without it ClawHub derives the
           # listing's display name from the folder basename — and that folder is
           # the mktemp -d above, so every skill the fleet has ever published is

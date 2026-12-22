@@ -104,6 +104,10 @@ per-package skills). It packages each as its own `<slug>-<version>.skill` and
 publishes each to ClawHub under its own slug. A single skill keeps the
 repo-level name, so those artifacts are unchanged.
 
+A skill under `skills/<name>/` ships its whole directory. One in a package
+directory (any with a `package.json`) ships `SKILL.md` plus `references/`,
+`scripts/` and `assets/`, not the package around it. A root `SKILL.md` ships alone.
+
 The order is what keeps it safe to extend: a later layout is consulted only
 when every earlier one finds nothing, so adding one can never move a slug a
 repo already publishes under — and moving a slug orphans a live ClawHub
