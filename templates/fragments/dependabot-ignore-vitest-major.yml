@@ -10,8 +10,8 @@
       #
       # And it cannot be taken one workspace at a time. Dependabot treats
       # vitest as ONE repo-wide version: a split was flattened by the next
-      # ordinary patch bump, which is why that repo's CLAUDE.md says all five
-      # move together or none do. All five moved to 5 together
+      # ordinary patch bump, which is why every workspace moves
+      # together or none does. Every workspace moved to 5 together
       # (fleet-audit#1283). Lift this ceiling when the plugin's peer range
       # admits vitest 6: the thing to read is that peer range, not vitest's
       # changelog.
