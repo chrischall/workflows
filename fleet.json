@@ -36,20 +36,21 @@
   "repos": [
     {
       "repo": "chrischall/freshbooks-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "@chrischall/freshbooks-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/jobber-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "@chrischall/jobber-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/housecallpro-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "@chrischall/housecallpro-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0",
@@ -57,6 +58,7 @@
     },
     {
       "repo": "chrischall/groupon-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "groupon-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0",
@@ -64,8 +66,8 @@
     },
     {
       "repo": "chrischall/office-outlook-mcp",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "lockfix": "fpx-setup",
-      "test_command": "npm run test:coverage",
       "package_name": "@chrischall/office-outlook-mcp",
       "version_files": "src/version.ts",
       "bump_minor_pre_major": "true",
@@ -73,42 +75,48 @@
     },
     {
       "repo": "chrischall/onthecheap-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "onthecheap-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/zola-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "zola-mcp",
       "version_files": "src/version.ts",
       "sanitize_release_message": "true"
     },
     {
       "repo": "chrischall/artsonia-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "artsonia-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/canvas-parent-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "canvas-parent-mcp",
       "version_files": "src/index.ts",
       "sanitize_release_message": "true"
     },
     {
       "repo": "chrischall/compass-mcp",
+      "test_command": "npm test && npm run skills:check",
       "lockfix": "fpx-setup",
       "package_name": "compass-mcp",
       "version_files": "src/index.ts"
     },
     {
       "repo": "chrischall/creditkarma-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "creditkarma-mcp",
       "version_files": "src/version.ts",
       "sanitize_release_message": "true"
     },
     {
       "repo": "chrischall/gemini-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "@chrischall/gemini-mcp",
       "version_files": "src/version.ts"
     },
@@ -119,66 +127,74 @@
     },
     {
       "repo": "chrischall/homes-mcp",
+      "test_command": "npm test && npm run skills:check",
       "lockfix": "fpx-setup",
       "package_name": "homes-mcp",
       "version_files": "src/index.ts"
     },
     {
       "repo": "chrischall/honeybook-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "honeybook-mcp",
       "version_files": "src/version.ts",
       "sanitize_release_message": "true"
     },
     {
       "repo": "chrischall/infinitecampus-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "infinitecampus-mcp",
       "version_files": "src/index.ts",
       "sanitize_release_message": "true"
     },
     {
       "repo": "chrischall/musescore-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "musescore-mcp",
       "version_files": "src/index.ts",
       "auto_merge_event": "pull_request_target"
     },
     {
       "repo": "chrischall/onehome-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "onehome-mcp",
       "version_files": "src/index.ts"
     },
     {
       "repo": "chrischall/opentable-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "opentable-mcp",
       "version_files": "src/index.ts"
     },
     {
       "repo": "chrischall/redfin-mcp",
+      "test_command": "npm test && npm run skills:check",
       "lockfix": "fpx-setup",
       "package_name": "redfin-mcp",
       "version_files": "src/index.ts"
     },
     {
       "repo": "chrischall/resy-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "resy-mcp",
       "version_files": "src/index.ts,src/auth-fetchproxy.ts"
     },
     {
       "repo": "chrischall/setlist-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "setlist-mcp",
       "version_files": "src/version.ts",
       "sanitize_release_message": "true"
     },
     {
       "repo": "chrischall/signupgenius-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "signupgenius-mcp",
       "version_files": "src/index.ts",
       "sanitize_release_message": "true"
     },
     {
       "repo": "chrischall/splitwise-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "splitwise-mcp",
       "version_files": "src/index.ts"
     },
@@ -192,17 +208,20 @@
     },
     {
       "repo": "chrischall/tempo-api-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "tempo-api-mcp",
       "version_files": "src/index.ts"
     },
     {
       "repo": "chrischall/zillow-mcp",
+      "test_command": "npm test && npm run skills:check",
       "lockfix": "fpx-setup",
       "package_name": "zillow-mcp",
       "version_files": "src/index.ts"
     },
     {
       "repo": "chrischall/musicbrainz-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "musicbrainz-mcp",
       "version_files": "src/version.ts"
     },
@@ -214,20 +233,21 @@
     },
     {
       "repo": "chrischall/app-store-connect-mcp",
+      "test_command": "npm test && npm run skills:check",
       "conventions_hint": "The version appears in several files and must stay in sync; JWT/auth handling and stdio logging rules are in CLAUDE.md.",
       "package_name": "@chrischall/app-store-connect-mcp",
       "version_files": "src/index.ts"
     },
     {
       "repo": "chrischall/skylight-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "ci_dispatch": "true",
       "package_name": "skylight-mcp",
       "version_files": "src/index.ts"
     },
     {
       "repo": "chrischall/evite-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "evite-mcp",
       "version_files": "src/index.ts,src/auth.ts",
       "sanitize_release_message": "true"
@@ -242,14 +262,15 @@
     },
     {
       "repo": "chrischall/ofw-mcp",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "lockfix": "fpx-setup",
-      "test_command": "npm run test:coverage",
       "package_name": "ofw-mcp",
       "version_files": "src/version.ts",
       "sanitize_release_message": "true"
     },
     {
       "repo": "chrischall/ioffice-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "ioffice-mcp",
       "version_files": "src/version.ts"
     },
@@ -312,6 +333,7 @@
     },
     {
       "repo": "chrischall/tripadvisor-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "@chrischall/tripadvisor-mcp",
       "version_files": "src/version.ts"
     },
@@ -372,56 +394,62 @@
     },
     {
       "repo": "chrischall/viator-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "@chrischall/viator-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/tock-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "tock-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/getyourguide-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "getyourguide-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/untappd-mcp",
+      "test_command": "npm test && npm run skills:check",
       "lockfix": "",
       "package_name": "untappd-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/easytable-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "easytable-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/booli-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "@chrischall/booli-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/alltrails-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "alltrails-mcp",
       "version_files": "src/index.ts"
     },
     {
       "repo": "chrischall/etix-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "etix-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/flightaware-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "@chrischall/flightaware-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/hemnet-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "hemnet-mcp",
       "version_files": "src/index.ts"
     },
@@ -443,17 +471,20 @@
     },
     {
       "repo": "chrischall/vibo-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "vibo-mcp",
       "version_files": "src/version.ts",
       "sanitize_release_message": "true"
     },
     {
       "repo": "chrischall/workday-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "workday-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/workvivo-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "workvivo-mcp",
       "version_files": "src/version.ts",
       "bump_minor_pre_major": "true",
@@ -484,19 +515,20 @@
     },
     {
       "repo": "chrischall/sixflags-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "sixflags-mcp",
       "version_files": "src/version.ts"
     },
     {
       "repo": "chrischall/kiaaccess-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "kiaaccess-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/simplisafe-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "simplisafe-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
@@ -508,25 +540,28 @@
     },
     {
       "repo": "chrischall/crowntowncompost-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "crowntowncompost-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/myersparkathleticzone-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "myersparkathleticzone-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/maxpreps-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "maxpreps-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/thumbtack-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "@chrischall/thumbtack-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0",
@@ -549,26 +584,28 @@
     },
     {
       "repo": "chrischall/accessoticketing-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "@chrischall/accessoticketing-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/myhotlunchbox-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "myhotlunchbox-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/schoolpass-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "schoolpass-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
     },
     {
       "repo": "chrischall/simplepractice-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "simplepractice-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0"
@@ -583,7 +620,7 @@
     },
     {
       "repo": "chrischall/remind-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "@chrischall/remind-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0",
@@ -613,6 +650,7 @@
     },
     {
       "repo": "chrischall/alexa-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "@chrischall/alexa-mcp",
       "version_files": "src/version.ts",
       "bump_minor_pre_major": "true",
@@ -629,7 +667,7 @@
     },
     {
       "repo": "chrischall/band-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "@chrischall/band-mcp",
       "version_files": "src/version.ts",
       "bump_minor_pre_major": "true",
@@ -637,7 +675,7 @@
     },
     {
       "repo": "chrischall/iaqualink-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "@chrischall/iaqualink-mcp",
       "version_files": "src/version.ts",
       "bump_minor_pre_major": "true",
@@ -660,9 +698,9 @@
     },
     {
       "repo": "chrischall/apple-icloud-mcp",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "apple-icloud-mcp",
       "version_files": "src/version.ts",
-      "test_command": "npm run test:coverage",
       "initial_version": "0.1.0",
       "sanitize_release_message": "true"
     },
@@ -676,13 +714,14 @@
     },
     {
       "repo": "chrischall/toasttab-mcp",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "toasttab-mcp",
       "version_files": "src/version.ts",
-      "test_command": "npm run test:coverage",
       "sanitize_release_message": "true"
     },
     {
       "repo": "chrischall/juggle-mcp",
+      "test_command": "npm test && npm run skills:check",
       "package_name": "@chrischall/juggle-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0",
@@ -690,6 +729,7 @@
     },
     {
       "repo": "chrischall/harristeeter-mcp",
+      "test_command": "npm test && npm run skills:check",
       "lockfix": "fpx-setup",
       "package_name": "@chrischall/harristeeter-mcp",
       "version_files": "src/version.ts",
@@ -697,16 +737,16 @@
     },
     {
       "repo": "chrischall/hellofresh-mcp",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "lockfix": "fpx-setup",
       "package_name": "@chrischall/hellofresh-mcp",
       "version_files": "src/version.ts",
       "initial_version": "0.1.0",
-      "bump_minor_pre_major": "true",
-      "test_command": "npm run test:coverage"
+      "bump_minor_pre_major": "true"
     },
     {
       "repo": "chrischall/warapp-mcp",
-      "test_command": "npm run test:coverage",
+      "test_command": "npm run test:coverage && npm run skills:check",
       "package_name": "@chrischall/warapp-mcp",
       "version_files": "src/version.ts",
       "bump_minor_pre_major": "true",
@@ -714,6 +754,7 @@
     },
     {
       "repo": "chrischall/boardgamearena-mcp",
+      "test_command": "npm test && npm run skills:check",
       "lockfix": "fpx-setup",
       "package_name": "boardgamearena-mcp",
       "version_files": "src/version.ts",
