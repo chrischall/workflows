@@ -429,9 +429,11 @@ jobs:
       # own process for API calls and removes them from Bash, hooks and MCP
       # stdio servers. GH_TOKEN/GITHUB_TOKEN are deliberately NOT stripped, so
       # `gh pr diff` / `gh pr view` still work: checked against Claude Code
-      # 2.1.280 before this shipped, and again on 2.1.288 (2026-10-02), not
-      # yet on the 2.1.355 this job now installs (`env` under the scrub showed GH_TOKEN and
-      # GITHUB_TOKEN, and no HF_TOKEN / ACTIONS_ID_TOKEN_REQUEST_TOKEN).
+      # 2.1.280 before this shipped, on 2.1.288 (2026-10-02), and on the
+      # 2.1.355 this job installs (2026-12-22, Actions run 51192106118): with
+      # the scrub a Bash command saw GH_TOKEN but no HF_TOKEN, and no OAuth or
+      # OIDC request token in its own environment or any /proc/*/environ;
+      # without it, both tokens were readable through /proc.
       # Job-level, where claude-code-action's docs put it: the action reads it
       # through the `env` context and passes it on to Claude.
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
