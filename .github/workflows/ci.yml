@@ -233,6 +233,12 @@ jobs:
         # a changed slug orphans a live ClawHub listing.
         run: bash scripts/skill-resolve.test.sh
 
+      - name: skill staging unit tests
+        # What goes inside each .skill and ClawHub listing. Its failure is
+        # silent: ClawHub refused 20 of gogcli-mcp's 23 skills on a green
+        # release, because the publish step is continue-on-error.
+        run: bash scripts/skill-stage.test.sh
+
       - name: npm-indexing wait unit tests
         # The publish pipeline's only defence against npm's asynchronous
         # indexing, which cost gogcli-mcp v2.28.0 a package on the MCP
