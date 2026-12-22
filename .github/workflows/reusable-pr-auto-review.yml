@@ -429,8 +429,8 @@ jobs:
       # own process for API calls and removes them from Bash, hooks and MCP
       # stdio servers. GH_TOKEN/GITHUB_TOKEN are deliberately NOT stripped, so
       # `gh pr diff` / `gh pr view` still work: checked against Claude Code
-      # 2.1.280 before this shipped, and again on 2.1.288 (2026-10-02) — the CLI
-      # claude-code-action v1.0.240 bundles, which now runs unpinned (`env` under the scrub showed GH_TOKEN and
+      # 2.1.280 before this shipped, and again on 2.1.288 (2026-10-02), not
+      # yet on the 2.1.355 this job now installs (`env` under the scrub showed GH_TOKEN and
       # GITHUB_TOKEN, and no HF_TOKEN / ACTIONS_ID_TOKEN_REQUEST_TOKEN).
       # Job-level, where claude-code-action's docs put it: the action reads it
       # through the `env` context and passes it on to Claude.
@@ -955,7 +955,7 @@ jobs:
             exit 1
           fi
           if [ "$HAS_OPUS_LABEL" = "true" ]; then
-            MODEL="claude-opus-5-5"
+            MODEL="claude-opus-5-6"
             REASON="\`review-with-opus\` label (forced)"
           elif [ "$CHANGED" -le 50 ]; then
             MODEL="claude-haiku-4-5"
@@ -964,7 +964,7 @@ jobs:
             MODEL="claude-sonnet-5-5"
             REASON="${CHANGED} lines (51-500)"
           elif [ "$CHANGED" -le 10000 ]; then
-            MODEL="claude-opus-5-5"
+            MODEL="claude-opus-5-6"
             REASON="${CHANGED} lines (501-10000, complex)"
           else
             MODEL="claude-fable-5-1"
@@ -982,6 +982,24 @@ jobs:
           echo "model=$MODEL" >> "$GITHUB_OUTPUT"
           echo "Selected ${MODEL} — ${REASON}"
           echo "**Model:** \`${MODEL}\` — ${REASON}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install pinned Claude Code (for Opus 5.6)
+        if: ${{ steps.ancestry.outputs.violations == '' && steps.relmsg.outputs.unparseable == '' }}
+        id: claude_code
+        # claude-code-action v1.0.298, the newest release on 2026-12-22, installs
+        # Claude Code 2.1.345. Opus 5.6 arrived in 2.1.354, and an older CLI can
+        # refuse a newer model (Opus 5.5 did: `400 claude_code_version_too_old`,
+        # #304), which leaves the PR un-reviewed. Checked 2026-12-22: 2.1.355
+        # returns a schema-valid verdict on every model in the review ladder.
+        # Drop this step and `path_to_claude_code_executable` once an action
+        # release installs Claude Code >= 2.1.354 (#328 did this last time).
+        # Runs outside the checkout, so a PR's own .npmrc is never read.
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/claude-code" --no-audit --no-fund @anthropic-ai/claude-code@2.1.355
+          path="$RUNNER_TEMP/claude-code/node_modules/.bin/claude"
+          "$path" --version
+          echo "path=$path" >> "$GITHUB_OUTPUT"
 
       - name: Install the sandbox dependencies (bubblewrap, socat)
         if: ${{ steps.ancestry.outputs.violations == '' && steps.relmsg.outputs.unparseable == '' }}
@@ -1050,6 +1068,7 @@ jobs:
         # (scripts/action-pins.test.sh rejects `@v1`), and dependabot bumps it.
         uses: anthropics/claude-code-action@v1.0.298
         with:
+          path_to_claude_code_executable: ${{ steps.claude_code.outputs.path }}
           claude_code_oauth_token: ${{ secrets.claude_code_oauth_token }}
           # No `github_token:` — the installed Claude App authors comments
           # as claude[bot] via OIDC.

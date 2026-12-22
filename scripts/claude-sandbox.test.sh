@@ -76,8 +76,28 @@ echo "── settings and environment ──"
 if grep -qE -- '--setting-sources user([[:space:]]|$)' "$TMP/args.txt"; then
   ok "loads user settings only (no project settings or hooks)"
 else bad "loads user settings only (no project settings or hooks)" "$(cat "$TMP/args.txt")"; fi
-if grep -qE -- '--model claude-opus-5-5' "$TMP/args.txt"; then ok "model pin kept"
+if grep -qE -- '--model claude-opus-5-6([[:space:]]|$)' "$TMP/args.txt"; then ok "model pin kept"
 else bad "model pin kept" "$(cat "$TMP/args.txt")"; fi
+# A Claude Code older than the model refuses it, which leaves a PR un-reviewed.
+# Opus 5.6 arrived in 2.1.354, so while the action bundles an older CLI both
+# workflows must install one that is new enough AND hand it to the action.
+for wf in "$WF" "$REVIEW_WF"; do
+  name="$(basename "$wf")"
+  if ruby -ryaml -e '
+    steps = YAML.load_file(ARGV[0])["jobs"].values.flat_map { |j| j["steps"] || [] }
+    act = steps.index { |s| s["uses"].to_s.start_with?("anthropics/claude-code-action@") } or abort("no action step")
+    exe = steps[act]["with"]["path_to_claude_code_executable"].to_s
+    exe == "${{ steps.claude_code.outputs.path }}" or abort("action is not given the pinned CLI: #{exe.inspect}")
+    cli = steps.index { |s| s["id"] == "claude_code" } or abort("no pinned CLI step")
+    cli < act or abort("the CLI is installed after the action runs")
+    v = steps[cli]["run"][/@anthropic-ai\/claude-code@(\d+\.\d+\.\d+)(\s|$)/, 1] or abort("no exact CLI version")
+    Gem::Version.new(v) >= Gem::Version.new("2.1.354") or abort("CLI #{v} is older than 2.1.354")
+  ' "$wf" 2> "$TMP/cli.err"; then ok "$name runs a Claude Code new enough for Opus 5.6"
+  else bad "$name runs a Claude Code new enough for Opus 5.6" "$(cat "$TMP/cli.err")"; fi
+done
+if [ "$(grep -c 'MODEL="claude-opus-5-6"' "$REVIEW_WF")" = 2 ] && ! grep -q 'MODEL="claude-opus-5-5"' "$REVIEW_WF"; then
+  ok "the auto-review's Opus tier and review-with-opus label use Opus 5.6"
+else bad "the auto-review's Opus tier and review-with-opus label use Opus 5.6" "$(grep 'MODEL="claude-opus' "$REVIEW_WF")"; fi
 if grep -qxE "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB='?1'?" "$TMP/env.txt"; then
   ok "job sets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1"
 else bad "job sets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1" "job env: $(tr '\n' ' ' < "$TMP/env.txt")"; fi
