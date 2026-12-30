@@ -5,7 +5,8 @@
 # SKILL.md, "Branch protection"): an ACTIVE ruleset on the default branch that
 # blocks deletion and force-push, requires a pull request, and requires the
 # `ci-gated` commit status; plus repo settings of allow auto-merge, squash-only
-# merges, and delete branch on merge. Each piece fails silently when missing.
+# merges, delete branch on merge, and (public repos) private vulnerability
+# reporting. Each piece fails silently when missing.
 # insync-mcp#8 found a repo whose PRs had merged with CI red for its whole
 # history: the create path here wrote only `deletion` + the status check,
 # nothing required a pull request, and with no required check pending the
@@ -13,7 +14,8 @@
 #
 # Modes (dry-run unless --execute; --audit never writes):
 #   scripts/update-ruleset.sh <owner/repo> [<context>] [--execute]
-#       Enable auto-merge and the squash-only policy; require the gate
+#       Enable auto-merge, the squash-only policy and, on a public repo,
+#       private vulnerability reporting; require the gate
 #       context (given, else derived from the repo's CI stub: `ci-gated` in
 #       status mode, legacy `ci / ci` otherwise) keeping every other required
 #       check; narrow a pull-request rule that allows more than squash;
@@ -24,8 +26,8 @@
 #   scripts/update-ruleset.sh --audit --all [<context>]
 #       Report each gap, one line per gap; exit 1 when any repo has one.
 #       --all walks every repo in fleet.json and is audit-only. It then
-#       checks delete-branch-on-merge on every other non-archived, non-fork
-#       repo those owners have.
+#       checks delete-branch-on-merge and private vulnerability reporting on
+#       every other non-archived, non-fork repo those owners have.
 #
 # Flip ruleset and stub together — requiring `ci-gated` while the stub still
 # runs fail-mode blocks every merge (nothing ever posts the status), and a
@@ -169,8 +171,8 @@ ci_mode() {  # <owner/repo> -> standard | custom | none
 
 # The repo's `ruleset_audit` from fleet.json: empty (or `standard`) holds it
 # to the full fleet standard; `branch-cleanup` holds it only to what any repo
-# of these owners is held to — delete the branch on merge — exactly as if it
-# were not in fleet.json. That is nullnet-app/mcp-host-app: listed so its
+# of these owners is held to — delete the branch on merge, and private
+# vulnerability reporting when public — exactly as if it were not in fleet.json. That is nullnet-app/mcp-host-app: listed so its
 # stubs are under the drift sweep, audited as it was before it was listed.
 ruleset_audit() {  # <owner/repo> -> value, "" when unset
   [ -f "$FLEET" ] || return 0
@@ -179,14 +181,33 @@ ruleset_audit() {  # <owner/repo> -> value, "" when unset
     | if $r == null then "" else ($r.ruleset_audit // .defaults.ruleset_audit // "") end' "$FLEET"
 }
 
-# The branch-cleanup-only audit: one header line, then its gap if any.
+# Private vulnerability reporting, on every public repo. With it off, a public
+# issue is the only channel a reporter has: 23 security reports were filed that
+# way across four fleet repos on 2026-12-29. `gh repo create` leaves it OFF. It
+# has its own endpoint (the `repos/<repo>` payload does not carry it), exists
+# only on public repos, and cannot be changed on an archived one, so neither of
+# those is asked. A failed read is an error, never "off".
+PVR_GAP='private vulnerability reporting is off: a security report can only be filed as a public issue'
+pvr_state() {  # <owner/repo> <settings JSON> -> on | off | n/a; fails when unreadable
+  local enabled
+  jq -e '.private == false and .archived != true' >/dev/null <<<"$2" || { echo n/a; return 0; }
+  enabled=$(gh api "repos/$1/private-vulnerability-reporting" --jq .enabled) || return 1
+  case "$enabled" in
+    true) echo on ;;
+    false) echo off ;;
+    *) echo "$1: unexpected private-vulnerability-reporting answer '$enabled'" >&2; return 1 ;;
+  esac
+}
+
+# The branch-cleanup audit: one header line, then its gaps if any.
 # Returns 1 on a gap or a read error.
 branch_cleanup_audit() {  # <owner/repo> <why>
-  local settings found
-  if ! settings=$(gh api "repos/$1"); then
+  local settings found pvr
+  if ! settings=$(gh api "repos/$1") || ! pvr=$(pvr_state "$1" "$settings"); then
     echo "$1: ERROR reading settings"; return 1
   fi
   found=$(jq -r 'if .delete_branch_on_merge == true then empty else "merged branches are not deleted" end' <<<"$settings")
+  [ "$pvr" != off ] || found="${found:+$found$'\n'}$PVR_GAP"
   if [ -z "$found" ]; then
     echo "$1: ok ($2)"
   else
@@ -196,8 +217,11 @@ branch_cleanup_audit() {  # <owner/repo> <why>
 
 # One line per gap between a repo and the standard; nothing when converged.
 gaps() {  # <owner/repo> <context> <ci-mode>
-  local settings rulesets
+  local settings rulesets pvr
   settings=$(gh api "repos/$1")
+  # Explicit: errexit is off inside the caller's `if ! found=$(gaps ...)`.
+  pvr=$(pvr_state "$1" "$settings") || return 1
+  [ "$pvr" != off ] || echo "$PVR_GAP"
   rulesets=$(default_branch_rulesets "$1" "$(jq -r '.default_branch // "main"' <<<"$settings")")
   jq -rn --argjson s "$settings" --argjson rs "$rulesets" --arg ctx "$2" --arg ci "$3" --arg q "'" --argjson want "$SETTINGS_WANT" "$SETTINGS_GAPS $LOOSE"'
     settings_gaps($s; $want),
@@ -219,7 +243,7 @@ if [ -n "$AUDIT" ]; then
     case "$(ruleset_audit "$repo")" in
       ""|standard) ;;
       branch-cleanup)
-        branch_cleanup_audit "$repo" "ruleset_audit: branch-cleanup — branch cleanup only" || rc=1
+        branch_cleanup_audit "$repo" "ruleset_audit: branch-cleanup — branch cleanup and private reporting only" || rc=1
         continue ;;
       *) echo "$repo: ERROR ruleset_audit '$(ruleset_audit "$repo")' in fleet.json must be standard or branch-cleanup"; rc=1; continue ;;
     esac
@@ -244,9 +268,9 @@ if [ -n "$AUDIT" ]; then
   # mcp-host-app were never listed, so nothing noticed they kept
   # merged branches (~500 dead head branches) while every fleet.json repo read
   # ok. They need not run the auto-review pipeline (no CI stub, no ruleset,
-  # merge commits allowed), so the one standard held against them is the one
-  # that holds for any repo: delete the branch on merge. Report-only, like
-  # the rest of --audit.
+  # merge commits allowed), so they are held only to what holds for any repo:
+  # delete the branch on merge, and private vulnerability reporting when
+  # public. Report-only, like the rest of --audit.
   if [ -n "$ALL" ]; then
     for owner in $(jq -r '[.repos[].repo | split("/")[0]] | unique[]' "$FLEET"); do
       if ! listed=$(gh repo list "$owner" --no-archived --source --limit 1000 --json nameWithOwner --jq '.[].nameWithOwner'); then
@@ -254,7 +278,7 @@ if [ -n "$AUDIT" ]; then
       fi
       for repo in $listed; do
         printf '%s\n' "$REPOS" | grep -qxF "$repo" && continue
-        branch_cleanup_audit "$repo" "not in fleet.json: branch cleanup only" || rc=1
+        branch_cleanup_audit "$repo" "not in fleet.json: branch cleanup and private reporting only" || rc=1
       done
     done
   fi
@@ -268,7 +292,7 @@ REPO="$REPOS"
 case "$(ruleset_audit "$REPO")" in
   ""|standard) ;;
   branch-cleanup)
-    echo "$REPO is ruleset_audit: branch-cleanup in fleet.json — held to delete-branch-on-merge only, never converged here. Drop the key to hold it to the full standard." >&2
+    echo "$REPO is ruleset_audit: branch-cleanup in fleet.json — held to delete-branch-on-merge and private vulnerability reporting only, never converged here. Drop the key to hold it to the full standard." >&2
     exit 2 ;;
   *) echo "$REPO: ruleset_audit '$(ruleset_audit "$REPO")' in fleet.json must be standard or branch-cleanup" >&2; exit 2 ;;
 esac
@@ -280,6 +304,7 @@ CONTEXT=$(gate_context "$REPO")
 
 # --- repo settings ---------------------------------------------------------
 SETTINGS=$(gh api "repos/$REPO")
+PVR=$(pvr_state "$REPO" "$SETTINGS")   # before any write: unreadable aborts here
 # The squash title goes along whenever the body changes: GitHub answers 422 to
 # squash_merge_commit_message on its own.
 MISSING=$(jq -rn --argjson s "$SETTINGS" --argjson want "$SETTINGS_WANT" \
@@ -296,6 +321,16 @@ else
     for kv in $MISSING; do FIELDS+=(-F "$kv"); done
     gh api -X PATCH "repos/$REPO" "${FIELDS[@]}" >/dev/null
     echo "  set."
+  fi
+fi
+
+if [ "$PVR" = off ]; then
+  echo "$REPO private vulnerability reporting: off -> on"
+  if [ -n "$EXECUTE" ]; then
+    gh api -X PUT "repos/$REPO/private-vulnerability-reporting" >/dev/null
+    echo "  set."
+  else
+    echo "  (dry run)"
   fi
 fi
 

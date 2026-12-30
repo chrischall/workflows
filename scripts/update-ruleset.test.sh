@@ -76,6 +76,13 @@ fi
 name="$(printf '%s' "$path" | cut -d/ -f3)"
 fx="$STUB_DIR/fx/$name"
 case "$path" in
+  # Private vulnerability reporting: on unless the fixture has a `pvr.off`
+  # marker; a `pvr.error` marker makes the read fail. Reads are logged so a
+  # case can assert that a private repo is never asked.
+  repos/*/private-vulnerability-reporting)
+    echo "$path" >> "$STUB_DIR/pvr-reads"
+    [ -f "$fx/pvr.error" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+    if [ -f "$fx/pvr.off" ]; then body='{"enabled":false}'; else body='{"enabled":true}'; fi ;;
   repos/*/rulesets/*)
     id="${path##*/}"
     if [ -d "$fx" ]; then body="$(cat "$fx/ruleset-$id.json")"; else body="$(cat "$STUB_DIR/ruleset.json")"; fi ;;
@@ -293,10 +300,10 @@ fixture tidy "$GOOD_SETTINGS" '[]'
 rm -f "$TMP/writes"
 bash "$ROOT/scripts/update-ruleset.sh" --audit --all > "$TMP/out" 2>&1; rc=$?
 if [ "$rc" = 1 ] && [ ! -e "$TMP/writes" ] \
-   && grep -q '^FAKE/stray (not in fleet.json: branch cleanup only)$' "$TMP/out" \
+   && grep -q '^FAKE/stray (not in fleet.json: branch cleanup and private reporting only)$' "$TMP/out" \
    && grep -A1 '^FAKE/stray ' "$TMP/out" | grep -q 'merged branches are not deleted' \
    && [ "$(grep -A9 '^FAKE/stray ' "$TMP/out" | grep -c '^  - ')" = 1 ] \
-   && grep -q '^FAKE/tidy: ok (not in fleet.json: branch cleanup only)$' "$TMP/out" \
+   && grep -q '^FAKE/tidy: ok (not in fleet.json: branch cleanup and private reporting only)$' "$TMP/out" \
    && [ "$(grep -c '^FAKE/good' "$TMP/out")" = 1 ]; then
   ok "J5: --audit --all checks delete-on-merge (only) on owner repos missing from fleet.json, once each"
 else
@@ -339,7 +346,7 @@ bash "$ROOT/scripts/update-ruleset.sh" FAKE/noci --execute > "$TMP/out" 2>&1; rc
   && ok "K2: a converged ci: none repo gets no write at all, and the waiver is printed" \
   || bad "K2: a converged ci: none repo gets no write at all, and the waiver is printed" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
 
-# --- R: `ruleset_audit: branch-cleanup` — a fleet repo held to branch cleanup only
+# --- R: `ruleset_audit: branch-cleanup` — a fleet repo held to branch cleanup and private reporting only
 # nullnet-app/mcp-host-app was kept out of fleet.json so the audit would hold
 # it to delete-branch-on-merge only, which also kept its stubs out of the
 # drift sweep. The flag lets it join fleet.json (stubs watched) while the
@@ -353,11 +360,11 @@ jq '.repos += [{repo: "FAKE/hostapp", ci: "custom", ruleset_audit: "branch-clean
 rm -f "$TMP/writes"
 bash "$ROOT/scripts/update-ruleset.sh" FAKE/hostapp --audit > "$TMP/out" 2>&1; rc=$?
 [ "$rc" = 0 ] && [ ! -e "$TMP/writes" ] \
-   && grep -q '^FAKE/hostapp: ok (ruleset_audit: branch-cleanup — branch cleanup only)$' "$TMP/out" \
+   && grep -q '^FAKE/hostapp: ok (ruleset_audit: branch-cleanup — branch cleanup and private reporting only)$' "$TMP/out" \
   && ok "R: a branch-cleanup repo with no ruleset audits ok — no ruleset, CI or squash gaps" \
   || bad "R: a branch-cleanup repo with no ruleset audits ok — no ruleset, CI or squash gaps" "rc=$rc out: $(cat "$TMP/out")"
 bash "$ROOT/scripts/update-ruleset.sh" FAKE/hostappdirty --audit > "$TMP/out" 2>&1; rc=$?
-[ "$rc" = 1 ] && grep -q '^FAKE/hostappdirty (ruleset_audit: branch-cleanup — branch cleanup only)$' "$TMP/out" \
+[ "$rc" = 1 ] && grep -q '^FAKE/hostappdirty (ruleset_audit: branch-cleanup — branch cleanup and private reporting only)$' "$TMP/out" \
    && grep -q 'merged branches are not deleted' "$TMP/out" && [ "$(grep -c '^  - ' "$TMP/out")" = 1 ] \
   && ok "R2: a branch-cleanup repo is still held to delete-branch-on-merge, and only that" \
   || bad "R2: a branch-cleanup repo is still held to delete-branch-on-merge, and only that" "rc=$rc out: $(cat "$TMP/out")"
@@ -372,7 +379,7 @@ bash "$ROOT/scripts/update-ruleset.sh" FAKE/rabad --audit > "$TMP/out" 2>&1; rc=
   || bad "R4: an unknown ruleset_audit value is an error, not a silent full or partial audit" "rc=$rc out: $(cat "$TMP/out")"
 bash "$ROOT/scripts/update-ruleset.sh" --audit --all > "$TMP/out" 2>&1; rc=$?
 [ "$(grep -c '^FAKE/hostapp[: ]' "$TMP/out")" = 1 ] \
-   && grep -q '^FAKE/hostapp: ok (ruleset_audit: branch-cleanup — branch cleanup only)$' "$TMP/out" \
+   && grep -q '^FAKE/hostapp: ok (ruleset_audit: branch-cleanup — branch cleanup and private reporting only)$' "$TMP/out" \
   && ok "R5: --audit --all reports a branch-cleanup repo once, with its reduced standard" \
   || bad "R5: --audit --all reports a branch-cleanup repo once, with its reduced standard" "rc=$rc out: $(cat "$TMP/out")"
 
@@ -511,6 +518,70 @@ bash "$HERE/scripts/update-ruleset.sh" FAKE/flaky ci-gated --execute > "$TMP/out
 [ "$rc" = 0 ] && grep -q '^PATCH repos/FAKE/flaky' "$TMP/writes" \
   && ok "P3: an explicit context needs no stub read, so the flaky repo still converges" \
   || bad "P3: an explicit context needs no stub read, so the flaky repo still converges" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
+
+# --- V: private vulnerability reporting on every public repo ----------------
+# With it off a reporter's only channel is a public issue: 23 security reports
+# were filed that way across four fleet repos on 2026-12-29. The setting is not in the
+# `repos/<repo>` payload, exists only on public repos, and cannot be written
+# on an archived one.
+PUBLIC_SETTINGS=$(jq -c '. + {private: false, archived: false}' <<<"$GOOD_SETTINGS")
+GOOD_RULESET="$(rs 1 main "[{\"type\":\"deletion\"},{\"type\":\"non_fast_forward\"},$PR_RULE,$CHECK_GATED]")"
+PVR_PUT='PUT repos/FAKE/pvroff/private-vulnerability-reporting'
+fixture pvroff "$PUBLIC_SETTINGS" '[{"id":1,"target":"branch"}]' 1 "$GOOD_RULESET"; touch "$TMP/fx/pvroff/pvr.off"
+fixture pvron "$PUBLIC_SETTINGS" '[{"id":1,"target":"branch"}]' 1 "$GOOD_RULESET"
+fixture pvrerr "$PUBLIC_SETTINGS" '[{"id":1,"target":"branch"}]' 1 "$GOOD_RULESET"; touch "$TMP/fx/pvrerr/pvr.error"
+fixture pvrpriv "$(jq -c '.private = true' <<<"$PUBLIC_SETTINGS")" '[{"id":1,"target":"branch"}]' 1 "$GOOD_RULESET"; touch "$TMP/fx/pvrpriv/pvr.off"
+fixture pvrarch "$(jq -c '.archived = true' <<<"$PUBLIC_SETTINGS")" '[{"id":1,"target":"branch"}]' 1 "$GOOD_RULESET"; touch "$TMP/fx/pvrarch/pvr.off"
+
+rm -f "$TMP/writes"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/pvroff --audit > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$TMP/writes" ] && grep -q 'private vulnerability reporting is off' "$TMP/out" && [ "$(grep -c '^  - ' "$TMP/out")" = 1 ] \
+  && ok "V: --audit reports a public repo with private vulnerability reporting off" \
+  || bad "V: --audit reports a public repo with private vulnerability reporting off" "rc=$rc out: $(cat "$TMP/out")"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/pvron --audit > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -q '^FAKE/pvron: ok$' "$TMP/out" \
+  && ok "V2: a public repo with it on audits ok" \
+  || bad "V2: a public repo with it on audits ok" "rc=$rc out: $(cat "$TMP/out")"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/pvroff > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$TMP/writes" ] && grep -q 'private vulnerability reporting: off -> on' "$TMP/out" \
+  && ok "V3: the dry run names the change and writes nothing" \
+  || bad "V3: the dry run names the change and writes nothing" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/pvroff --execute > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$TMP/writes" 2>/dev/null)" = "$PVR_PUT" ] \
+  && ok "V4: --execute turns it on, and nothing else on an otherwise converged repo" \
+  || bad "V4: --execute turns it on, and nothing else on an otherwise converged repo" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
+rm -f "$TMP/writes"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/pvron --execute > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$TMP/writes" ] \
+  && ok "V5: --execute leaves a repo that has it on alone" \
+  || bad "V5: --execute leaves a repo that has it on alone" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
+rm -f "$TMP/writes" "$TMP/pvr-reads"; bad_na=""
+for r in pvrpriv pvrarch; do
+  bash "$HERE/scripts/update-ruleset.sh" "FAKE/$r" --audit > "$TMP/out" 2>&1 || bad_na="$bad_na $r:audit"
+  bash "$HERE/scripts/update-ruleset.sh" "FAKE/$r" --execute > "$TMP/out" 2>&1 || bad_na="$bad_na $r:execute"
+done
+[ -z "$bad_na" ] && [ ! -e "$TMP/writes" ] && [ ! -e "$TMP/pvr-reads" ] \
+  && ok "V6: a private or archived repo is never asked for it, reported or written" \
+  || bad "V6: a private or archived repo is never asked for it, reported or written" "failed:$bad_na writes: $(cat "$TMP/writes" 2>/dev/null); reads: $(cat "$TMP/pvr-reads" 2>/dev/null)"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/pvrerr --audit > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q '^FAKE/pvrerr: ERROR' "$TMP/out" && ! grep -q 'reporting is off' "$TMP/out" \
+  && ok "V7: an unreadable setting is an error, neither ok nor off" \
+  || bad "V7: an unreadable setting is an error, neither ok nor off" "rc=$rc out: $(cat "$TMP/out")"
+rm -f "$TMP/writes"
+bash "$HERE/scripts/update-ruleset.sh" FAKE/pvrerr --execute > "$TMP/out" 2>&1; rc=$?
+[ "$rc" != 0 ] && [ ! -e "$TMP/writes" ] \
+  && ok "V8: --execute stops before any write when the setting cannot be read" \
+  || bad "V8: --execute stops before any write when the setting cannot be read" "rc=$rc writes: $(cat "$TMP/writes" 2>/dev/null); out: $(cat "$TMP/out")"
+# The reduced audit (repos missing from fleet.json, and ruleset_audit:
+# branch-cleanup) covers it too: it holds for any public repo.
+mkdir -p "$TMP/owners"; printf 'FAKE/pvroff\nFAKE/pvrerr\nFAKE/pvrpriv\n' > "$TMP/owners/FAKE"
+jq -n '{defaults: {ci: "standard"}, repos: [{repo: "FAKE/pvron"}]}' > "$ROOT/fleet.json"
+bash "$ROOT/scripts/update-ruleset.sh" --audit --all > "$TMP/out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -A1 '^FAKE/pvroff (not in fleet.json' "$TMP/out" | grep -q 'private vulnerability reporting is off' \
+   && grep -q '^FAKE/pvrerr: ERROR' "$TMP/out" && grep -q '^FAKE/pvrpriv: ok (not in fleet.json' "$TMP/out" \
+  && ok "V9: --audit --all holds public repos missing from fleet.json to it" \
+  || bad "V9: --audit --all holds public repos missing from fleet.json to it" "rc=$rc out: $(cat "$TMP/out")"
+rm -rf "$TMP/owners"
 
 echo
 echo "$PASS passed, $FAIL failed"
