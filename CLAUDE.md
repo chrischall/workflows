@@ -106,8 +106,8 @@ add the arming label — the pipeline does that.
 `scripts/update-ruleset.sh <repo> --execute` converges a repo's merge
 protection on the fleet standard (the required `ci-gated` check, deletion and
 force-push blocked, pull request required, auto-merge on, squash-only, delete
-branch on merge) and `--audit` (one repo, or `--all` for fleet.json) reports
-the gaps read-only. Every gap fails silently: insync-mcp merged every PR before
+branch on merge, private vulnerability reporting on when public) and `--audit`
+(one repo, or `--all` for fleet.json) reports the gaps read-only. Every gap fails silently: insync-mcp merged every PR before
 its armed CI run finished, with CI red for its whole history, because its
 ruleset required nothing but the status check. The two gate modes need the stub
 and the ruleset changed **together** — see the README's gate-mode paragraph.

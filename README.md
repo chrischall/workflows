@@ -76,17 +76,25 @@ red then only ever means a real failure). Status mode needs the stub to grant
 `statuses: write` and the ruleset to require the `ci-gated` context
 (`scripts/update-ruleset.sh <repo> --execute`, which also converges the rest of
 the fleet standard: deletion and force-push blocked, pull request required,
-auto-merge on, squash-only, delete branch on merge); flip both together.
+auto-merge on, squash-only, delete branch on merge, private vulnerability
+reporting on when the repo is public); flip both together.
 `scripts/update-ruleset.sh --audit --all` lists every fleet repo's gaps from
 that standard without changing anything — each gap is a silent failure mode,
 so run it after bootstrapping a repo and whenever a merge happens that the
-pipeline should have held. It also checks delete-branch-on-merge on the
-owners' repos that `fleet.json` omits (this repo, a few private tools), where
-merged branches otherwise pile up unnoticed. A listed repo with
-`ruleset_audit: "branch-cleanup"` is held to that same branch-cleanup-only
-check and refused by `--execute`: mcp-host-app is listed that way, so its stubs
-are under the drift sweep while its audit stays what it was when it was
+pipeline should have held. It also checks delete-branch-on-merge and private
+vulnerability reporting on the owners' repos that `fleet.json` omits (this
+repo, a few private tools; not forks), where merged branches otherwise pile up
+unnoticed. A listed repo with `ruleset_audit: "branch-cleanup"` is held to that
+same reduced check and refused by `--execute`: mcp-host-app is listed that way,
+so its stubs are under the drift sweep while its audit stays what it was when it was
 deliberately left out of `fleet.json`.
+
+**Private vulnerability reporting** is on for every public repo (owner decision
+2026-12-30). With it off, which is how GitHub creates a repo, someone who finds a
+real hole can only report it in a public issue. It is a per-repo toggle, so a
+private repo that is made public later needs `update-ruleset.sh <repo> --execute`
+again; until then `--audit` lists it as a gap.
+
 Status mode also suppresses the duplicate CI run a non-arming label would
 trigger on an already-armed PR (#12) — unsafe to suppress in fail mode, where
 a green skip would overwrite a legitimately red check on the same SHA.
