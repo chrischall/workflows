@@ -4,6 +4,7 @@
 # Usage: scripts/new-repo.sh <owner/repo>                     print the steps
 #        scripts/new-repo.sh <owner/repo> --files <checkout>  write the generated files
 #        scripts/new-repo.sh <owner/repo> --settings          labels, merge settings, ruleset
+#        scripts/new-repo.sh <owner/repo> --npm               create the npm package and its trusted publisher
 #        scripts/new-repo.sh <owner/repo> --check             report every gap, change nothing
 #
 # The pieces already existed (rollout.sh, ensure-labels.sh, update-ruleset.sh)
@@ -15,10 +16,10 @@
 #   1 = a gap   2 = something could not be checked, which is not a pass
 set -euo pipefail
 
-USAGE='usage: new-repo.sh <owner/repo> [--files <checkout> | --settings | --check]'
+USAGE='usage: new-repo.sh <owner/repo> [--files <checkout> | --settings | --npm | --check]'
 REPO="${1:-}"; MODE="${2:-}"; DEST="${3:-}"
 case "$REPO" in */*) ;; *) echo "$USAGE" >&2; exit 2 ;; esac
-case "$MODE" in ""|--files|--settings|--check) ;; *) echo "$USAGE" >&2; exit 2 ;; esac
+case "$MODE" in ""|--files|--settings|--npm|--check) ;; *) echo "$USAGE" >&2; exit 2 ;; esac
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 FLEET="$HERE/fleet.json"
@@ -37,11 +38,16 @@ Setting up $REPO, in this order:
      Push the files to the default branch directly. This must come before 4:
      the ruleset blocks direct pushes, and it requires a status only ci.yml posts.
   4. scripts/new-repo.sh $REPO --settings
-  5. By hand (the owner): the repo secrets, the Claude GitHub App, and the
-     npm package with its trusted publisher.
-  6. Open the fleet.json PR and let the pipeline merge it.
-  7. scripts/new-repo.sh $REPO --check
+  5. By hand (the owner): the repo secrets and the Claude GitHub App.
+  6. scripts/new-repo.sh $REPO --npm
+     The owner runs this in a terminal and approves the 2FA prompts. It creates
+     the npm package, so that 0.1.0 is published by GitHub Actions.
+  7. Open the fleet.json PR and let the pipeline merge it.
+  8. scripts/new-repo.sh $REPO --check
      Not set up until this prints OK.
+  9. Build the MCP. npm drops a trusted publisher that has not published within
+     2 days, so if --npm ran longer ago than that, run it again just before
+     releasing 0.1.0.
 STEPS
   exit 0
 fi
@@ -74,6 +80,108 @@ event_gap() {
     echo "the repo is public, so remove \"auto_merge_event\" from its fleet.json entry: GitHub blocks pull_request_target there"; return 1
   fi
 }
+
+# npm_name -> the npm package this repo publishes, or nothing; rc 2 if it cannot
+# tell. A monorepo (no package_name) and a custom release are not this script's
+# to set up. package.json decides the name: fleet.json's package_name is
+# release-please's label, and musescore-mcp publishes @chrischall/musescore-mcp.
+npm_name() {
+  local label rc=0
+  case "$(cfg release)" in mcp|library) label=$(cfg package_name) ;; *) return 0 ;; esac
+  [ -n "$label" ] || return 0
+  exists "repos/$REPO/contents/package.json" || rc=$?
+  case "$rc" in
+    1) echo "$label" ;;
+    0) gh api "repos/$REPO/contents/package.json" -H 'Accept: application/vnd.github.raw' 2>"$WORK/err" |
+         jq -er 'if .private == true then "" else .name // error("no name") end' 2>>"$WORK/err" || return 2 ;;
+    *) return 2 ;;
+  esac
+}
+
+# npm_state <name> -> absent | placeholder | created | proven; rc 2 if unreadable.
+#   placeholder = only npm's own 0.0.0-stage, so nothing was approved yet
+#   created     = a real version is live, but not one GitHub Actions published
+#   proven      = the latest version came through the trusted publisher
+npm_state() {
+  if ! npm view "$1" --json --prefer-online >"$WORK/npm.json" 2>"$WORK/err"; then
+    jq -e '.error.code == "E404"' "$WORK/npm.json" >/dev/null 2>&1 && { echo absent; return 0; }
+    return 2
+  fi
+  jq -er '[.versions] | flatten | map(select(. != "0.0.0-stage")) as $real
+    | if ($real | length) == 0 then "placeholder" else "live" end' "$WORK/npm.json" >"$WORK/state" || return 2
+  if [ "$(cat "$WORK/state")" = placeholder ]; then echo placeholder
+  elif jq -e '(._npmUser // "") | tostring | test("^GitHub Actions")' "$WORK/npm.json" >/dev/null; then echo proven
+  else echo created; fi
+}
+
+# npm asks for 2FA only when its output is a terminal, so a command whose
+# output is also needed has to run on one while `script` records it.
+on_terminal() { # on_terminal <record file> <command...>
+  local rec="$1"; shift
+  if [ -n "${NEW_REPO_NO_TTY:-}" ]; then "$@" >"$rec"
+  elif [ "$(uname)" = Darwin ]; then script -q "$rec" "$@"
+  else script -qec "$(printf '%q ' "$@")" "$rec"; fi
+}
+
+if [ "$MODE" = --npm ]; then
+  NAME=$(npm_name) || { echo "could not read $REPO's package.json: $(head -1 "$WORK/err")" >&2; exit 2; }
+  [ -n "$NAME" ] || { echo "$REPO has no single npm package to set up (release type $(cfg release), package_name '$(cfg package_name)'). Set its packages up by hand." >&2; exit 2; }
+  # NEW_REPO_NO_TTY is for the tests, whose npm never prompts.
+  [ -n "${NEW_REPO_NO_TTY:-}" ] || { [ -t 0 ] && [ -t 1 ]; } || { echo "run --npm in a terminal: npm asks for 2FA there" >&2; exit 2; }
+  v=$(npm --version)
+  jq -ne --arg v "$v" '$v | split(".") | map(tonumber? // 0) >= [11,15,0]' >/dev/null ||
+    { echo "npm $v cannot stage a package; 11.15.0 or later is needed (npm install -g npm@latest)" >&2; exit 2; }
+  me=$(npm whoami 2>/dev/null) || { echo "not signed in to npm: run npm login, then this again" >&2; exit 2; }
+  state=$(npm_state "$NAME") || { echo "could not read $NAME from the registry: $(head -1 "$WORK/err")" >&2; exit 2; }
+  if [ "$state" != absent ] && ! jq -e --arg me "$me" \
+    '[.maintainers] | flatten | map(if type == "object" then .name else split(" ")[0] end) | index($me) != null' "$WORK/npm.json" >/dev/null; then
+    echo "$NAME belongs to another npm account, not $me. Pick another package_name." >&2; exit 1
+  fi
+  if [ "$state" = proven ]; then echo "$NAME already publishes from GitHub Actions. Nothing to do."; exit 0; fi
+
+  again() { echo "$1 Run this again; it continues from here." >&2; exit 1; }
+  fresh=""
+  if [ "$state" != created ]; then
+    fresh=1
+    staged() { npm stage list "$NAME" --json 2>"$WORK/err" | jq -er 'map(select(.version == "0.0.0")) | last | .id // ""'; }
+    id=$(staged) || { [ "$state" = absent ] && id=""; } || again "Could not list the staged versions of $NAME."
+    if [ -z "$id" ]; then
+      # Not the checkout: 0.0.0 only has to exist, and unfinished code that is
+      # published cannot be taken back.
+      mkdir "$WORK/pkg"
+      jq -n --arg n "$NAME" --arg r "$REPO" '{name: $n, version: "0.0.0",
+        description: "Reserves the name. The first release is 0.1.0.",
+        repository: {type: "git", url: "git+https://github.com/\($r).git"}}' > "$WORK/pkg/package.json"
+      printf '# %s\n\nThis version reserves the name. The first release is 0.1.0.\n' "$NAME" > "$WORK/pkg/README.md"
+      echo "Staging $NAME 0.0.0. npm adds a 0.0.0-stage placeholder of its own."
+      (cd "$WORK/pkg" && npm stage publish --access public) || again "Could not stage $NAME."
+      id=$(staged) && [ -n "$id" ] || again "$NAME is staged, but npm does not list it yet."
+    fi
+    echo "Approving $NAME 0.0.0."
+    npm stage approve "$id" || again "$NAME 0.0.0 is staged but not approved."
+  fi
+
+  # An unused publisher expires after 2 days and cannot be edited, only
+  # replaced. Only this repo's are touched.
+  if [ -z "$fresh" ]; then
+    echo "Replacing any earlier trusted publisher for $REPO."
+    on_terminal "$WORK/trust" npm trust list "$NAME" || again "Could not list the trusted publishers."
+    sed $'s/\x1b\\[[0-9;]*[A-Za-z]//g' "$WORK/trust" | tr -d '\r' | awk -v repo="$REPO" '
+      match($0, /(^|[^a-z])id: /)         { id = substr($0, RSTART + RLENGTH); next }
+      match($0, /(^|[^a-z])repository: /) { if (substr($0, RSTART + RLENGTH) == repo && id != "") print id; id = "" }' > "$WORK/old"
+    while IFS= read -r id <&3; do
+      npm trust revoke "$NAME" "--id=$id" || again "Could not remove the earlier trusted publisher."
+    done 3< "$WORK/old"
+  fi
+  set -- --repo "$REPO" --file release-please.yml --allow-publish --yes
+  env=$(cfg publish_environment); [ -z "$env" ] || set -- "$@" --env "$env"
+  echo "Trusting $REPO to publish $NAME."
+  npm trust github "$NAME" "$@" || again "$NAME exists, but has no trusted publisher yet."
+  npm access set mfa=publish "$NAME" || again "The trusted publisher is set, but tokens can still publish $NAME."
+  echo "Done. GitHub Actions can publish $NAME 0.1.0."
+  echo "npm drops the trusted publisher if nothing is published through it within 2 days. Later than that, run this again before the release."
+  exit 0
+fi
 
 if [ "$MODE" = --files ]; then
   [ -n "$DEST" ] && [ -d "$DEST" ] || { echo "no checkout at '${DEST}'. $USAGE" >&2; exit 2; }
@@ -163,7 +271,24 @@ else
   unknown "could not read workflows main's fleet.json" "$(head -1 "$WORK/err")"
 fi
 
-echo "Not checked here: the Claude GitHub App (no App, no review comments), the npm trusted publisher, and whether the secrets' values work."
+# A package only reads as proven once GitHub Actions published it; npm shows a
+# trusted publisher's settings to nobody without 2FA.
+unseen=""
+if ! NAME=$(npm_name); then
+  unknown "could not read package.json for the npm name" "$(head -1 "$WORK/err")"
+elif [ -n "$NAME" ]; then
+  if state=$(npm_state "$NAME"); then
+    case "$state" in
+      absent|placeholder) gap "npm package $NAME is not set up (the owner runs --npm)" ;;
+      created) unseen=", the npm trusted publisher"
+        echo "NOTE     $NAME has no release from GitHub Actions yet. Its trusted publisher expires 2 days after --npm, so run --npm again before the release if it is older." ;;
+    esac
+  else
+    unknown "could not read npm package $NAME" "$(head -1 "$WORK/err")"
+  fi
+fi
+
+echo "Not checked here: the Claude GitHub App (no App, no review comments)$unseen, and whether the secrets' values work."
 if [ "$UNKNOWN" -gt 0 ]; then echo "INCOMPLETE $REPO: $UNKNOWN not checked, $GAPS gap(s)"; exit 2; fi
 if [ "$GAPS" -gt 0 ]; then echo "NOT SET UP $REPO: $GAPS gap(s)"; exit 1; fi
 echo "OK       $REPO"

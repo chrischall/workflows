@@ -149,21 +149,28 @@ Trusted publishing itself does not need one: `mcp-publish` reads the repo's
 visibility and publishes a private repo without provenance (`duckdojo-mcp`
 0.1.0, 2027-01-02, over OIDC with no npm token).
 
-**First publish of a new package: stage it.** A trusted publisher can only be
-added to a package that exists, so the owner creates it once, by hand, from the
-built checkout at version `0.0.0`:
+**Create the npm package during setup, so that 0.1.0 is the first automated
+publish.** A trusted publisher can only be added to a package that exists. The
+owner runs this once, in a terminal, and approves the 2FA prompts:
 
 ```bash
-npm stage publish --access public   # creates the package and holds 0.0.0
-npm stage list <name>               # shows the stage id
-npm stage approve <stage-id>        # 2FA; 0.0.0 goes live
-npm trust github <name> --repo <owner/repo> --file release-please.yml --allow-publish
-npm access set mfa=publish <name>   # 2FA required, tokens refused; OIDC still works
+scripts/new-repo.sh <owner/repo> --npm
 ```
 
-npm adds a public `0.0.0-stage` version of its own when it creates the package.
-It holds only a `package.json` and a README, and it is expected. Every new
-fleet package since 2026-10-07 has one.
+It stages and approves `0.0.0`, adds the trusted publisher for
+`release-please.yml`, and sets `mfa=publish` so tokens are refused. `0.0.0`
+holds only a `package.json` and a README, never the checkout: a published
+version cannot be taken back, and the code is not finished yet. No release is
+published by hand.
+
+**A new trusted publisher expires after 2 days** unless something is published
+through it ([npm docs](https://docs.npmjs.com/trusted-publishers)). If 0.1.0 is
+not out by then, run `--npm` again just before arming the release; it replaces
+the old one and leaves the package alone. Once GitHub Actions has published, it
+does not expire and `--npm` changes nothing.
+
+npm also adds a public `0.0.0-stage` version of its own when a package is first
+staged. It is expected, and `latest` never points at it once 0.1.0 is out.
 
 **On an `ENEEDAUTH` publish failure, do not strip `_authToken` from `.npmrc`.**
 That removes the registry entry npm needs to even attempt Trusted Publisher.

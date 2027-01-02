@@ -42,6 +42,7 @@ case "$path" in
   */actions/organization-secrets*) [ -n "${ORG:-}" ] || { echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; }; out "{\"secrets\":[${ORG_SECRETS:-}]}" ;;
   */actions/secrets*) out "{\"secrets\":[${SECRETS-{\"name\":\"RELEASE_PAT\"\},{\"name\":\"CLAUDE_CODE_OAUTH_TOKEN\"\}}]}" ;;
   repos/chrischall/workflows/contents/fleet.json) printf '%s' "${MAIN_FLEET:-{\"repos\":[{\"repo\":\"chrischall/example-mcp\"\}]\}}" ;;
+  */contents/package.json) [ -n "${PKG:-}" ] && printf '%s' "$PKG" || nf ;;
   */contents/.mcpbignore) [ -n "${IGNOREFILE:-}" ] && out '{}' || nf ;;
   */contents/.github/workflows/ci.yml) [ -n "${NO_CI:-}" ] && nf || out '{}' ;;
   repos/chrischall/example-mcp) out "{\"private\":${PRIVATE:-false},\"owner\":{\"type\":\"${ORG:-User}\"}}" ;;
@@ -49,6 +50,40 @@ case "$path" in
 esac
 STUB
 chmod +x "$TMP/bin/gh"
+
+# A small npm with state in $NPM_DIR: versions (one per line; no file = the
+# package does not exist), staged (versions awaiting approval), trust (ids),
+# by (who published the latest). It enforces the order npm does.
+cat > "$TMP/bin/npm" <<'STUB'
+#!/usr/bin/env bash
+echo "npm $*" >> "$LOG"
+d="$NPM_DIR"
+[ -n "${NPM_BROKEN:-}" ] && case "$*" in $NPM_BROKEN*) echo "npm error code E500" >&2; exit 1 ;; esac
+case "$1 $2" in
+  "--version ") echo "${NPM_V:-11.21.3}" ;;
+  "whoami "*) [ -z "${LOGGED_OUT:-}" ] && echo owner || exit 1 ;;
+  "view "*)
+    [ -f "$d/versions" ] || { echo '{"error":{"code":"E404"}}'; exit 1; }
+    jq -n --rawfile v "$d/versions" --arg by "$(cat "$d/by" 2>/dev/null || echo owner)" --arg m "${MAINTAINER:-owner}" \
+      '{versions: ($v | split("\n") | map(select(. != ""))), maintainers: ["\($m) <a@example.com>"], _npmUser: "\($by) <a@example.com>"}' ;;
+  "stage publish") cp package.json "$d/pkg.json"; ls -A > "$d/files"; echo 0.0.0-stage > "$d/versions"; echo 0.0.0 > "$d/staged" ;;
+  "stage list") jq -Rn '[inputs | {id: "11111111-1111-4111-8111-111111111111", version: .}]' < <(cat "$d/staged" 2>/dev/null) ;;
+  "stage approve") [ "$3" = 11111111-1111-4111-8111-111111111111 ] || exit 1; cat "$d/staged" >> "$d/versions"; rm "$d/staged" ;;
+  "trust list") while read -r id repo; do printf '\n\033[0mtype\033[0m: \033[32mgithub\033[39m\r\n\033[1G\033[0Kid: \033[32m%s\033[39m\r\nfile: release-please.yml\r\nrepository: \033[32m%s\033[39m\r\n' "$id" "$repo"; done < <(cat "$d/trust" 2>/dev/null); true ;;
+  "trust revoke") id="${4#--id=}"; grep -v "^$id " "$d/trust" > "$d/t2"; mv "$d/t2" "$d/trust" ;;
+  "trust github") [ -f "$d/versions" ] || exit 1; echo "new chrischall/example-mcp" >> "$d/trust" ;;
+  "access set") echo "$3" > "$d/mfa" ;;
+  *) echo "unexpected npm $*" >&2; exit 9 ;;
+esac
+STUB
+chmod +x "$TMP/bin/npm"
+npm_state() { # npm_state <versions|-> [trust line] [published by]
+  rm -rf "${TMP:?}/npm"; mkdir -p "$TMP/npm"
+  [ "$1" = - ] || printf '%s\n' $1 > "$TMP/npm/versions"
+  [ -z "${2:-}" ] || echo "$2" > "$TMP/npm/trust"
+  [ -z "${3:-}" ] || echo "$3" > "$TMP/npm/by"
+}
+export NPM_DIR="$TMP/npm"; npm_state "0.0.0 0.1.0" "" "GitHub Actions"
 # Sibling scripts: log the call, then exit with the code the case asks for.
 stubs() {
   for s in rollout ensure-labels update-ruleset; do
@@ -99,6 +134,48 @@ for p in .mcpbignore actions/secrets workflows/contents/fleet.json; do
 done
 BROKEN="$R" run "$R" --check; expect "an unreadable repo exits 2" 2 ""
 run chrischall/nope-mcp --check; expect "a repo with no fleet.json entry is refused" 2 "fleet.json"
+
+echo "── --check and npm ──"
+npm_state -; run "$R" --check; expect "no npm package is a gap" 1 "--npm"
+npm_state "0.0.0-stage"; run "$R" --check; expect "a placeholder alone is a gap" 1 "--npm"
+npm_state "0.0.0-stage 0.0.0"; run "$R" --check; expect "a package awaiting 0.1.0 is set up, with the 2-day limit" 0 "2 days"
+npm_state "0.0.0 0.1.0" "" "GitHub Actions"; run "$R" --check; expect "a release by GitHub Actions proves the trusted publisher" 0 "OK"
+printf '%s' "$out" | grep -q "trusted publisher" && bad "so it is no longer listed as unchecked" "$out" || ok "so it is no longer listed as unchecked"
+NPM_BROKEN=view run "$R" --check; expect "an unreadable registry exits 2" 2 "UNKNOWN"
+npm_state -; PKG='{"name":"example-mcp","private":true}' run "$R" --check; expect "nor does a private package" 0 "OK"
+PKG='{"name":"@scope/example-mcp"}' run "$R" --check; expect "the name is package.json's, which can differ from fleet.json's" 1 "@scope/example-mcp"
+BROKEN=contents/package.json run "$R" --check; expect "an unreadable package.json exits 2" 2 "UNKNOWN"
+entry '{"release":"none"}'; npm_state -; run "$R" --check; expect "a repo that publishes nothing needs no package" 0 "OK"
+entry '{}'
+
+echo "── --npm ──"
+export NEW_REPO_NO_TTY=ok
+npm_state -; run "$R" --npm; expect "creates the package and its trusted publisher" 0 "0.1.0"
+[ "$(tr '\n' ' ' < "$TMP/npm/versions")" = "0.0.0-stage 0.0.0 " ] && ok "0.0.0 is staged, then approved" || bad "0.0.0 is staged, then approved" "$(cat "$TMP/npm/versions")"
+[ "$(cat "$TMP/npm/trust")" = "new $R" ] && [ "$(cat "$TMP/npm/mfa")" = mfa=publish ] && ok "trust is set and tokens are refused" || bad "trust is set and tokens are refused" "$(cat "$TMP/npm/trust" "$TMP/npm/mfa")"
+grep -q -- "trust github example-mcp --repo $R --file release-please.yml --allow-publish" "$TMP/log" && ok "for this repo's release workflow" || bad "for this repo's release workflow" "$(grep trust "$TMP/log")"
+[ "$(LC_ALL=C sort "$TMP/npm/files" | tr '\n' ' ')" = "README.md package.json " ] && [ "$(jq -r '.name+" "+.version' "$TMP/npm/pkg.json")" = "example-mcp 0.0.0" ] && ok "no code from the checkout is published" || bad "no code from the checkout is published" "$(cat "$TMP/npm/files")"
+npm_state "0.0.0-stage"; echo 0.0.0 > "$TMP/npm/staged"; run "$R" --npm; expect "picks up where an unapproved run stopped" 0 ""
+grep -q "stage publish" "$TMP/log" && bad "without staging twice" "$(cat "$TMP/log")" || ok "without staging twice"
+npm_state "0.0.0-stage 0.0.0" "old $R"; run "$R" --npm; expect "a re-run before 0.1.0 renews the trusted publisher" 0 ""
+[ "$(cat "$TMP/npm/trust")" = "new $R" ] && ok "replacing the one that may have expired" || bad "replacing the one that may have expired" "$(cat "$TMP/npm/trust")"
+npm_state "0.0.0" "keep chrischall/other"; run "$R" --npm; grep -q "^keep " "$TMP/npm/trust" && ok "and never another repo's" || bad "and never another repo's" "$(cat "$TMP/npm/trust")"
+npm_state "0.0.0 0.1.0" "live $R" "GitHub Actions"; run "$R" --npm; expect "after a release by GitHub Actions it changes nothing" 0 ""
+[ "$(cat "$TMP/npm/trust")" = "live $R" ] && ! grep -qE "stage|revoke|access" "$TMP/log" && ok "the working publisher stays" || bad "the working publisher stays" "$(cat "$TMP/log")"
+npm_state "1.0.0"; MAINTAINER=someone run "$R" --npm; expect "a name someone else owns is refused" 1 "another"
+npm_state -; PKG='{"name":"@scope/example-mcp"}' run "$R" --npm; [ "$(jq -r .name "$TMP/npm/pkg.json")" = @scope/example-mcp ] && grep -q "trust github @scope/example-mcp" "$TMP/log" && ok "creates package.json's name, not fleet.json's" || bad "creates package.json's name, not fleet.json's" "$out"
+npm_state -; BROKEN=contents/package.json run "$R" --npm; expect "stops when it cannot tell the name" 2 "package.json"
+[ -f "$TMP/npm/versions" ] && bad "before creating anything" "$(cat "$TMP/log")" || ok "before creating anything"
+npm_state -; LOGGED_OUT=1 run "$R" --npm; expect "needs an npm login" 2 "npm login"
+NPM_V=11.14.0 run "$R" --npm; expect "needs an npm that can stage" 2 "11.15"
+NPM_BROKEN=view run "$R" --npm; expect "stops when the registry cannot be read" 2 ""
+grep -qE "stage publish" "$TMP/log" && bad "without staging anything" "$(cat "$TMP/log")" || ok "without staging anything"
+NPM_BROKEN="stage approve" run "$R" --npm; [ "$rc" != 0 ] && [ ! -f "$TMP/npm/trust" ] && ok "a refused approval stops before trust" || bad "a refused approval stops before trust" "rc=$rc"
+printf '%s' "$out" | grep -q "again" && ok "and says to run it again" || bad "and says to run it again" "$out"
+entry '{"publish_environment":"npm"}'; npm_state -; run "$R" --npm; grep -q -- "--env npm" "$TMP/log" && ok "passes the publish environment" || bad "passes the publish environment" "$(grep trust "$TMP/log")"
+entry '{"release":"none"}'; run "$R" --npm; expect "refuses a repo that publishes nothing" 2 ""
+entry '{}'; unset NEW_REPO_NO_TTY; npm_state -; run "$R" --npm </dev/null; expect "needs a terminal for the 2FA prompts" 2 "terminal"
+npm_state "0.0.0 0.1.0" "" "GitHub Actions"
 
 echo "── --settings ──"
 run "$R" --settings; expect "applies labels and merge protection" 0 ""

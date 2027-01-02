@@ -877,7 +877,8 @@ register.
 `scripts/new-repo.sh <owner/repo>` is the step. With no mode it prints the
 order. `--files <checkout>` writes the generated files and refuses to overwrite
 one that differs, `--settings` applies labels, merge settings and the ruleset,
-and `--check` reports every gap and exits 0 only when there are none (2 means
+`--npm` (the owner, in a terminal) creates the npm package and its trusted
+publisher so that 0.1.0 is published by GitHub Actions, and `--check` reports every gap and exits 0 only when there are none (2 means
 something could not be checked, which is not a pass).
 Design: `docs/superpowers/specs/2026-06-12-fleet-reusable-workflows-design.md`.
 
