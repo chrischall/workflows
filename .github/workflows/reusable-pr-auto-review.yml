@@ -924,6 +924,28 @@ jobs:
             echo "::error::CHANGELOG documents commits not included in this PR: $VIOLATIONS"
           fi
 
+      # A fleet stub edited in its own repo is reverted by the next rollout
+      # unless fleet.json records the edit too (#76, #427). Auxiliary: it only
+      # adds a nit, so no failure here may cost the PR its review. Runs main's
+      # script against the PR's commits, and nothing from the PR.
+      - name: Check for edits to fleet-generated files
+        id: stubedit
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ needs.context.outputs.base_sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          DIR=$(mktemp -d "${RUNNER_TEMP:?}/fleet.XXXXXX")
+          trap 'rm -rf "${DIR:?}"' EXIT
+          if git clone -q --depth 1 https://github.com/chrischall/workflows.git "$DIR/workflows" &&
+             FILES=$(bash "$DIR/workflows/scripts/stub-edit-check.sh" "$REPO" "$BASE_SHA"); then
+            echo "files=$(printf '%s' "$FILES" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::could not check for edits to fleet-generated files; the daily drift sweep still covers them."
+          fi
+
       - name: Pick model by PR size (or label override)
         id: model
         env:
@@ -1228,6 +1250,8 @@ jobs:
           EXEC_FILE: ${{ steps.review.outputs.execution_file }}
           VIOLATIONS: ${{ steps.ancestry.outputs.violations }}
           UNPARSEABLE: ${{ steps.relmsg.outputs.unparseable }}
+          # Fleet-generated files this PR leaves different from fleet.json.
+          STUB_EDITS: ${{ steps.stubedit.outputs.files }}
           EVENT: ${{ github.event_name }}
           # Stamped into each verdict comment: every review posts its own, so
           # the commit is what tells one round from the next.
@@ -1348,6 +1372,22 @@ jobs:
             fi
           fi
 
+          # Last, so it lands on a recovered or synthesized verdict too. A nit,
+          # never a block: one of the two repos has to change first. With no
+          # verdict there is nothing to attach it to, and it must not create one.
+          STUB_NOTE=""
+          if [ -n "$STUB_EDITS" ] && [ -n "$verdict" ]; then
+            STUB_NIT="${STUB_EDITS% }: generated from fleet.json in chrischall/workflows, which does not have this change. Record it there too, or the next rollout will revert it"
+            if NEW_OUT=$(printf '%s' "${OUT:-null}" | jq -c --arg n "$STUB_NIT" --arg v "$verdict" --arg s "$summary" '
+                (. // {summary: $s, important_findings: []})
+                | .nits = ((.nits // []) + [$n])
+                | .verdict = (if $v == "pass" then "warn" else $v end)' 2>/dev/null); then
+              OUT="$NEW_OUT"
+              [ "$verdict" = pass ] && verdict="warn"
+              STUB_NOTE="🟡 $STUB_NIT."
+            fi
+          fi
+
           # Downstream (the follow-up issue) must see the same findings this
           # step judged on — post-discard, post-synthesis — not the raw model
           # output.
@@ -1379,7 +1419,9 @@ jobs:
             case "$verdict" in pass) ICON="✅";; warn) ICON="🟡";; fail) ICON="🔴";; esac
             NEW_BODY="$MARKER
           $ICON Auto-review verdict: **$verdict**${summary:+ — $summary}${DISCARD_NOTE:+
-          $DISCARD_NOTE}${HEAD_SHA:+
+          $DISCARD_NOTE}${STUB_NOTE:+
+
+          $STUB_NOTE}${HEAD_SHA:+
 
           Reviewed commit \`${HEAD_SHA:0:7}\`.}"
             if [ -n "$REVIEW" ]; then
