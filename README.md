@@ -471,6 +471,13 @@ there sees a diff and no reason for it),
 issue, so a hand-edited stub or unrolled template change surfaces the day it
 happens instead of during the next sweep.
 
+The auto-review catches the hand-edit earlier, in the PR that makes it.
+`scripts/stub-edit-check.sh` renders the repo from `fleet.json` and, if the PR
+leaves a generated file different, the review adds a nit saying to record the
+change here too. That turns a `pass` into a `warn`, so a same-repo PR still
+arms and the follow-up issue carries the nit; a fork PR, which arms on `pass`
+only, is held. If the check itself fails, the review goes ahead without it.
+
 ### Verifying a publish
 
 `scripts/verify-publish.sh <repo>` compares a repo's `.release-please-manifest.json`

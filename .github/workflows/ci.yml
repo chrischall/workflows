@@ -311,6 +311,12 @@ jobs:
         # first line.
         run: bash scripts/rollout.test.sh
 
+      - name: generated-file edit check unit tests
+        # Quiet both ways: a missed edit looks like a clean PR, and a false
+        # alarm on every rollout PR teaches people to ignore it. Also pins that
+        # the review step can never block or lose a verdict.
+        run: bash scripts/stub-edit-check.test.sh
+
       - name: update-ruleset unit tests
         # The gate-mode flip must swap only the gate context. It used to
         # rewrite the required checks to the single new one, silently
