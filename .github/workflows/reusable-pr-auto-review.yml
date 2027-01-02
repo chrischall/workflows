@@ -645,13 +645,12 @@ jobs:
             exit 0
           fi
 
-          # Reconstruct what GitHub will actually commit. This is NOT one thing
-          # across the fleet — of the 101 repos in fleet.json, 49 are on
-          # COMMIT_OR_PR_TITLE/COMMIT_MESSAGES, 51 on PR_TITLE/PR_BODY and one
-          # on the mixed PR_TITLE/COMMIT_MESSAGES — so checking "the PR
-          # title and body" would read a message half the fleet never ships,
-          # missing real breakage in one direction and failing clean PRs in the
-          # other.
+          # Reconstruct what GitHub will actually commit. This is a per-repo
+          # SETTING — of the 102 repos in fleet.json, 0 are on
+          # COMMIT_OR_PR_TITLE/COMMIT_MESSAGES and 102 on PR_TITLE/BLANK — so
+          # checking "the PR title and body" would read a message the fleet
+          # never ships, missing real breakage in one direction and failing
+          # clean PRs in the other.
           #
           #   title:  PR_TITLE            -> the PR title
           #           COMMIT_OR_PR_TITLE  -> the sole commit's subject when the

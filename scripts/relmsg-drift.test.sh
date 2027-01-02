@@ -7,11 +7,10 @@
 # runs on dependabot. Two different remedies for one defect, and both need the
 # same two pieces of knowledge:
 #
-#   1. WHICH TEXT GitHub will actually commit. Not one thing across the fleet —
-#      of the 101 repos in fleet.json, 49 squash with
-#      COMMIT_OR_PR_TITLE/COMMIT_MESSAGES, 51 with PR_TITLE/PR_BODY and one
-#      with a mixed PR_TITLE/COMMIT_MESSAGES — so "the PR title and body" is a
-#      message most of the fleet never ships. Measuring it that way once
+#   1. WHICH TEXT GitHub will actually commit. A per-repo setting —
+#      of the 102 repos in fleet.json, 0 squash with
+#      COMMIT_OR_PR_TITLE/COMMIT_MESSAGES and 102 with PR_TITLE/BLANK — so
+#      "the PR title and body" is a message the fleet never ships. Measuring it that way once
 #      produced a wrong answer that survived two review rounds.
 #   2. WHICH COMMITS MATTER. A type release-please acts on, or a `!` whatever
 #      the type.
@@ -138,7 +137,7 @@ for f in "$HERE/scripts/relmsg.test.sh" \
   perl -0777 -ne '
     s/^\s*#\s?//mg;                       # drop comment markers, keep the prose
     s/\s+/ /g;                             # unwrap
-    while (/(\d+)\s+(?:squash with|are on)\s+COMMIT_OR_PR_TITLE\/COMMIT_MESSAGES\D+(\d+)\s+(?:with|on)\s+PR_TITLE\/PR_BODY/g) {
+    while (/(\d+)\s+(?:squash(?:es)? with|(?:is|are) on)\s+COMMIT_OR_PR_TITLE\/COMMIT_MESSAGES\D+(\d+)\s+(?:with|on)\s+PR_TITLE\/BLANK/g) {
       print "$1 $2\n";
     }
   ' "$f" >> "$STATED"
@@ -157,12 +156,12 @@ fi
 
 if [ "$files_stating" = "1" ] && [ -n "$FLEET_N" ]; then
   a=${pairs% *}; b=${pairs#* }
-  total=$(( a + b + 1 ))   # +1: the single mixed PR_TITLE/COMMIT_MESSAGES repo
+  total=$(( a + b ))
   if [ "$total" = "$FLEET_N" ]; then
     ok "the stated split sums to fleet.json's repo count ($total)"
   else
     bad 'the stated split no longer sums to the fleet' \
-        "$a + $b + 1 = $total, but fleet.json has $FLEET_N repos — re-count and update all four files"
+        "$a + $b = $total, but fleet.json has $FLEET_N repos — re-count and update all four files"
   fi
 else
   bad 'could not check the split against fleet.json' "pairs=[$pairs] fleet=[$FLEET_N]"
