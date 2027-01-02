@@ -144,10 +144,33 @@ That hard failure was expensive: it exited before the npm publish, so a repo
 that grew a second skill kept tagging releases that shipped nothing. zola-mcp
 tagged 1.6.0, 1.6.1 and 1.6.2 while npm stayed at 1.5.0.
 
-**`--provenance` requires a public source repo.** It 422s on a private one, and
-trusted publishing would attach it automatically — which is why a repo that
-must stay private publishes with a classic npm token instead
-(`musescore-mcp`).
+**`--provenance` requires a public source repo.** It 422s on a private one.
+Trusted publishing itself does not need one: `mcp-publish` reads the repo's
+visibility and publishes a private repo without provenance (`duckdojo-mcp`
+0.1.0, 2027-01-02, over OIDC with no npm token).
+
+**Create the npm package during setup, so that 0.1.0 is the first automated
+publish.** A trusted publisher can only be added to a package that exists. The
+owner runs this once, in a terminal, and approves the 2FA prompts:
+
+```bash
+scripts/new-repo.sh <owner/repo> --npm
+```
+
+It stages and approves `0.0.0`, adds the trusted publisher for
+`release-please.yml`, and sets `mfa=publish` so tokens are refused. `0.0.0`
+holds only a `package.json` and a README, never the checkout: a published
+version cannot be taken back, and the code is not finished yet. No release is
+published by hand.
+
+**A new trusted publisher expires after 2 days** unless something is published
+through it ([npm docs](https://docs.npmjs.com/trusted-publishers)). If 0.1.0 is
+not out by then, run `--npm` again just before arming the release; it replaces
+the old one and leaves the package alone. Once GitHub Actions has published, it
+does not expire and `--npm` changes nothing.
+
+npm also adds a public `0.0.0-stage` version of its own when a package is first
+staged. It is expected, and `latest` never points at it once 0.1.0 is out.
 
 **On an `ENEEDAUTH` publish failure, do not strip `_authToken` from `.npmrc`.**
 That removes the registry entry npm needs to even attempt Trusted Publisher.

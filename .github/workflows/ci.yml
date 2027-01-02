@@ -332,6 +332,15 @@ jobs:
         # These extract the shipped step, stub gh, and pin every guard.
         run: bash scripts/stuck-arm.test.sh
 
+      - name: new-repo.sh unit tests
+        # The one command that says a repo is set up. Its dangerous failure is
+        # a check it could not make reading as OK.
+        run: bash scripts/new-repo.test.sh
+
+      - name: unregistered-repo report unit tests
+        # A partial list read as "none" hides the repo this exists to find.
+        run: bash scripts/unregistered-repos.test.sh
+
       - name: label contract unit tests
         # Both halves of the label story fail QUIETLY. A missing pipeline label
         # does not error — the workflow that wanted it just does not find it.

@@ -266,3 +266,59 @@ jobs:
           else
             echo "Clean action-pin audit across ${ok} repos."
           fi
+
+      # Report-only, like the pin audit. The drift step asks only about repos
+      # fleet.json names, so a repo nobody registered was invisible to it.
+      - name: Report repos on the pipeline that are not in fleet.json (report-only)
+        if: ${{ !cancelled() }}
+        env:
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
+          NULLNET_RELEASE_PAT: ${{ secrets.NULLNET_RELEASE_PAT }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          found=""; partial=""
+          for owner in $(jq -r '[.repos[].repo | split("/")[0]] | unique[]' fleet.json); do
+            secret_name=$(jq -r --arg o "$owner/" \
+              '([.repos[] | select(.repo | startswith($o)) | .pat_secret // empty][0]) // .defaults.pat_secret' fleet.json)
+            token="${!secret_name:-}"
+            if [ -z "$token" ]; then
+              partial=1; echo "::warning::cannot look for unregistered $owner repos: $secret_name is not configured here"
+              continue
+            fi
+            code=0
+            out=$(GH_TOKEN="$token" scripts/unregistered-repos.sh "$owner") || code=$?
+            case "$code" in
+              0) ;;
+              1) found="$found$out"$'\n' ;;
+              *) partial=1; echo "::warning::could not look for unregistered $owner repos" ;;
+            esac
+          done
+          count=$(printf '%s' "$found" | grep -c . || true)
+          echo "Unregistered repos on the pipeline: $count" >> "$GITHUB_STEP_SUMMARY"
+
+          MARKER="<!-- fleet-unregistered-report -->"
+          EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --paginate \
+            --jq "[.[] | select(.pull_request == null) | select(.body != null and (.body | contains(\"$MARKER\"))) | .number][0] // empty" \
+            | grep . | head -n1 || true)
+          TITLE="$count repo(s) run the fleet pipeline but are not in fleet.json"
+
+          if [ "$count" -gt 0 ]; then
+            {
+              echo "$MARKER"
+              echo
+              echo "These repos call the shared review workflow but have no \`fleet.json\` entry, so no drift check, rollout or ruleset audit covers them ([run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}))."
+              echo
+              printf '%s' "$found" | while IFS= read -r r; do echo "- \`$r\`"; done
+              echo
+              echo "Add each one's entry, then run \`scripts/new-repo.sh <owner/repo> --check\`. The daily sweep closes this issue once none are left."
+            } > /tmp/unregistered-body.md
+            if [ -n "$EXISTING" ]; then
+              gh issue edit "$EXISTING" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file /tmp/unregistered-body.md >/dev/null
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file /tmp/unregistered-body.md
+            fi
+            echo "::warning::$TITLE"
+          elif [ -z "$partial" ] && [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --repo "$GITHUB_REPOSITORY" \
+              --comment "Every repo on the pipeline is in fleet.json." >/dev/null
+          fi

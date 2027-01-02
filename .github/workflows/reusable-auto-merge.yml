@@ -109,10 +109,9 @@ jobs:
       # argument for leaving this off by default. Measured over 536 merged
       # dependabot PRs — drawn from every chrischall repo, so a wider set than
       # fleet.json's 90 — reconstructing each one's message from ITS OWN squash
-      # settings, because that is a per-repo setting: of the 102 fleet repos, 0
-      # squash with COMMIT_OR_PR_TITLE/COMMIT_MESSAGES and 102 with
-      # PR_TITLE/BLANK, so "the
-      # PR title and body" is a message the fleet never ships and
+      # settings, because that is a per-repo setting. The fleet standard is
+      # PR_TITLE/BLANK, so "the PR title and body" is a message the fleet
+      # never ships, and
       # measuring it that way gave a wrong answer first time. 5 of the 536 do
       # not parse.
       #

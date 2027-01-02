@@ -116,7 +116,11 @@ merge. `scripts/update-ruleset.test.sh` runs the real script against stub `gh`
 fixtures; add a case there for any change to what is PUT, POSTed or reported.
 
 A repo not in `fleet.json` is rejected by `rollout.sh` by design. Adding a repo
-to the fleet means adding it here first.
+to the fleet means adding it here first. `scripts/new-repo.sh <owner/repo>`
+prints the setup steps in order, runs them (`--files`, `--settings`, `--npm`), and
+`--check` reports every gap. A repo is not set up until `--check` prints `OK`.
+The daily sweep also opens an issue for any repo that runs the pipeline without
+an entry (`scripts/unregistered-repos.sh`).
 
 **Pick the target set before a fleet-wide `--only` roll.** `--only <stub>` is
 an error, not a no-op, on a repo whose stub set lacks that file — deliberately,
