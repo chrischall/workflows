@@ -762,6 +762,16 @@
       "initial_version": "0.1.0"
     },
     {
+      "repo": "chrischall/duckdojo-mcp",
+      "test_command": "npm run test:coverage && npm run skills:check",
+      "package_name": "duckdojo-mcp",
+      "version_files": "src/version.ts",
+      "bump_minor_pre_major": "true",
+      "initial_version": "0.1.0",
+      "sanitize_release_message": "true",
+      "auto_merge_event": "pull_request_target"
+    },
+    {
       "repo": "chrischall/nullnet-design-system",
       "ci": "custom",
       "release": "custom",
