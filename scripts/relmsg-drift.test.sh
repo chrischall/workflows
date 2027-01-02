@@ -7,9 +7,9 @@
 # runs on dependabot. Two different remedies for one defect, and both need the
 # same two pieces of knowledge:
 #
-#   1. WHICH TEXT GitHub will actually commit. Not one thing across the fleet —
-#      of the 102 repos in fleet.json, 1 squashes with
-#      COMMIT_OR_PR_TITLE/COMMIT_MESSAGES and 101 with PR_TITLE/BLANK — so
+#   1. WHICH TEXT GitHub will actually commit. A per-repo setting —
+#      of the 102 repos in fleet.json, 0 squash with
+#      COMMIT_OR_PR_TITLE/COMMIT_MESSAGES and 102 with PR_TITLE/BLANK — so
 #      "the PR title and body" is a message the fleet never ships. Measuring it that way once
 #      produced a wrong answer that survived two review rounds.
 #   2. WHICH COMMITS MATTER. A type release-please acts on, or a `!` whatever

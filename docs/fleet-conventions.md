@@ -84,14 +84,12 @@ types (`chore`/`ci`/`test`/`build`) only warn, since dropping one costs nothing.
 Fix the body and comment `/auto-review`; no push is needed.
 
 **Which text becomes the commit is a per-repo SETTING, not a convention.** The
-fleet is split three ways: roughly half the repos in `fleet.json` squash with
-`COMMIT_OR_PR_TITLE`/`COMMIT_MESSAGES`, most of the rest with
-`PR_TITLE`/`PR_BODY`, and at least one with a mixed
-`PR_TITLE`/`COMMIT_MESSAGES` (the counts move as repos join, so they are not
-written here — the check below is the authority). So "the PR title is the
-release decision" is only true in the second group — in the first, a single-commit PR takes its COMMIT
-subject, which is how `encore-ios`#39 shipped a major bump from a `refactor!:`
-commit under a `fix(android):` PR title. Check with:
+fleet standard is `PR_TITLE`/`BLANK`: the PR title alone is the squash commit,
+so the title is the release decision. A new GitHub repo starts on
+`COMMIT_OR_PR_TITLE`/`COMMIT_MESSAGES`, where a single-commit PR takes its COMMIT
+subject instead, which is how `encore-ios`#39 shipped a major bump from a
+`refactor!:` commit under a `fix(android):` PR title.
+`scripts/update-ruleset.sh <repo> --execute` sets the standard. Check with:
 
 ```
 gh api repos/<owner>/<repo> --jq '{t: .squash_merge_commit_title, m: .squash_merge_commit_message}'

@@ -12,8 +12,8 @@
 # such commits across 13 repos, ten of them feat/fix.
 #
 # The step therefore has to reconstruct the message GitHub will actually
-# create, which is NOT one thing across this fleet: of the 102 repos in
-# fleet.json, 1 squashes with COMMIT_OR_PR_TITLE/COMMIT_MESSAGES and 101 with
+# create, which is a per-repo SETTING: of the 102 repos in
+# fleet.json, 0 squash with COMMIT_OR_PR_TITLE/COMMIT_MESSAGES and 102 with
 # PR_TITLE/BLANK — so the same
 # PR yields a different commit depending on the repo. Most of these cases are
 # about that reconstruction; the parse itself is one library call.
