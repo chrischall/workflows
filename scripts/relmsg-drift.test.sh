@@ -7,9 +7,8 @@
 # runs on dependabot. Two different remedies for one defect, and both need the
 # same two pieces of knowledge:
 #
-#   1. WHICH TEXT GitHub will actually commit. A per-repo setting —
-#      of the 102 repos in fleet.json, 0 squash with
-#      COMMIT_OR_PR_TITLE/COMMIT_MESSAGES and 102 with PR_TITLE/BLANK — so
+#   1. WHICH TEXT GitHub will actually commit. A per-repo setting, and the
+#      fleet standard is PR_TITLE/BLANK, so
 #      "the PR title and body" is a message the fleet never ships. Measuring it that way once
 #      produced a wrong answer that survived two review rounds.
 #   2. WHICH COMMITS MATTER. A type release-please acts on, or a `!` whatever
@@ -106,66 +105,19 @@ else
   bad 'the parser pin has drifted' "review=[$rev_pin] arm=[$arm_pin] — a different grammar would give a different verdict"
 fi
 
-# ── 4. the fleet split, which four files state in prose ───────────────────
-# Not logic, and that is exactly why it needs a guard. The same repo-count
-# split is written out in `relmsg.test.sh`, this file,
-# `reusable-pr-auto-review.yml` and `reusable-auto-merge.yml`, because each
-# one has to explain why "the PR title and body" is the wrong text to check.
-# Prose has no compiler: the figure was wrong in two of the four for three
-# review rounds, describing every chrischall repo while calling it the fleet.
-#
-# Two assertions, and the second is the one that survives contact with time:
-# the four must AGREE, and the split must still SUM to the number of repos
-# fleet.json actually has — so adding a repo fails this and asks for a
-# re-count, rather than leaving four files quietly describing last month.
-FLEET_N=$(ruby -ryaml -rjson -e '
-  f = JSON.parse(File.read(ARGV[0]))
-  repos = f["repos"]
-  puts(repos.is_a?(Hash) ? repos.size : repos.length)
-' "$HERE/fleet.json" 2>/dev/null)
-
-# SLURPED and de-commented before matching. The counts are wrapped across
-# lines in three of the four files, so a line-based grep matches only the one
-# that happens to fit on a single line — which made the first cut of this
-# check compare one file against itself and pass while the others disagreed.
-# Mutation-testing it is what found that.
-STATED="$TMP/stated"; : > "$STATED"
-for f in "$HERE/scripts/relmsg.test.sh" \
-         "$HERE/scripts/relmsg-drift.test.sh" \
-         "$HERE/.github/workflows/reusable-pr-auto-review.yml" \
-         "$HERE/.github/workflows/reusable-auto-merge.yml"; do
-  perl -0777 -ne '
-    s/^\s*#\s?//mg;                       # drop comment markers, keep the prose
-    s/\s+/ /g;                             # unwrap
-    while (/(\d+)\s+(?:squash(?:es)? with|(?:is|are) on)\s+COMMIT_OR_PR_TITLE\/COMMIT_MESSAGES\D+(\d+)\s+(?:with|on)\s+PR_TITLE\/BLANK/g) {
-      print "$1 $2\n";
-    }
-  ' "$f" >> "$STATED"
+# ── 4. no fleet count in prose ───────────────────────────────────────────
+# These four files used to state how many repos had each squash setting, and
+# this test failed until the numbers summed to fleet.json. So registering a
+# repo meant editing five files, two of them reusable workflows, which also
+# cost the PR its automatic review. update-ruleset.sh --audit checks the real
+# setting on the real repos; prose should name the standard, not count it.
+for f in scripts/relmsg.test.sh scripts/relmsg-drift.test.sh \
+         .github/workflows/reusable-pr-auto-review.yml .github/workflows/reusable-auto-merge.yml; do
+  # Unwrapped and de-commented first: a count wraps across lines.
+  counted=$(perl -0777 -ne 's/^\s*#\s?//mg; s/\s+/ /g; print "$1\n" while /(of the \d+ (?:fleet )?repos|\d+ (?:squash with|on|with) (?:COMMIT_OR_PR_TITLE|PR_TITLE)\/\w+)/g' "$HERE/$f")
+  if [ -z "$counted" ]; then ok "$(basename "$f") states no fleet count"
+  else bad "$(basename "$f") states no fleet count" "$counted"; fi
 done
-files_stating=$(sort -u "$STATED" | grep -c . || true)
-pairs=$(sort -u "$STATED")
-
-if [ "$(grep -c . "$STATED" || true)" -lt 4 ]; then
-  bad 'every one of the four files states the split' \
-      "only $(grep -c . "$STATED" || true) of 4 matched — a file reworded its sentence; update this test with it"
-elif [ "$files_stating" = "1" ]; then
-  ok "all four files state the same split ($pairs)"
-else
-  bad 'the fleet split disagrees between files' "distinct: $(printf '%s' "$pairs" | tr '\n' '/')"
-fi
-
-if [ "$files_stating" = "1" ] && [ -n "$FLEET_N" ]; then
-  a=${pairs% *}; b=${pairs#* }
-  total=$(( a + b ))
-  if [ "$total" = "$FLEET_N" ]; then
-    ok "the stated split sums to fleet.json's repo count ($total)"
-  else
-    bad 'the stated split no longer sums to the fleet' \
-        "$a + $b = $total, but fleet.json has $FLEET_N repos — re-count and update all four files"
-  fi
-else
-  bad 'could not check the split against fleet.json' "pairs=[$pairs] fleet=[$FLEET_N]"
-fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

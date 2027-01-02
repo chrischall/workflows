@@ -144,10 +144,26 @@ That hard failure was expensive: it exited before the npm publish, so a repo
 that grew a second skill kept tagging releases that shipped nothing. zola-mcp
 tagged 1.6.0, 1.6.1 and 1.6.2 while npm stayed at 1.5.0.
 
-**`--provenance` requires a public source repo.** It 422s on a private one, and
-trusted publishing would attach it automatically — which is why a repo that
-must stay private publishes with a classic npm token instead
-(`musescore-mcp`).
+**`--provenance` requires a public source repo.** It 422s on a private one.
+Trusted publishing itself does not need one: `mcp-publish` reads the repo's
+visibility and publishes a private repo without provenance (`duckdojo-mcp`
+0.1.0, 2027-01-02, over OIDC with no npm token).
+
+**First publish of a new package: stage it.** A trusted publisher can only be
+added to a package that exists, so the owner creates it once, by hand, from the
+built checkout at version `0.0.0`:
+
+```bash
+npm stage publish --access public   # creates the package and holds 0.0.0
+npm stage list <name>               # shows the stage id
+npm stage approve <stage-id>        # 2FA; 0.0.0 goes live
+npm trust github <name> --repo <owner/repo> --file release-please.yml --allow-publish
+npm access set mfa=publish <name>   # 2FA required, tokens refused; OIDC still works
+```
+
+npm adds a public `0.0.0-stage` version of its own when it creates the package.
+It holds only a `package.json` and a README, and it is expected. Every new
+fleet package since 2026-10-07 has one.
 
 **On an `ENEEDAUTH` publish failure, do not strip `_authToken` from `.npmrc`.**
 That removes the registry entry npm needs to even attempt Trusted Publisher.
