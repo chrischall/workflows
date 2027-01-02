@@ -772,6 +772,14 @@
       "auto_merge_event": "pull_request_target"
     },
     {
+      "repo": "chrischall/mixbook-mcp",
+      "test_command": "npm run test:coverage",
+      "package_name": "mixbook-mcp",
+      "version_files": "src/version.ts",
+      "bump_minor_pre_major": "true",
+      "initial_version": "0.1.0"
+    },
+    {
       "repo": "chrischall/nullnet-design-system",
       "ci": "custom",
       "release": "custom",
